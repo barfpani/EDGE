@@ -1,0 +1,56 @@
+cmake_minimum_required(VERSION 3.15)
+project(EDGE_SERVER_CPP)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# ───────────────────────────────────────────
+# Enable httplib regex routing
+# ───────────────────────────────────────────
+add_definitions(-DCPPHTTPLIB_REGEX_SUPPORT)
+
+# ───────────────────────────────────────────
+# Include directories
+# ───────────────────────────────────────────
+include_directories(
+    ${CMAKE_SOURCE_DIR}/include              # your headers
+    /opt/homebrew/include                    # nlohmann-json from Homebrew
+    /Users/barfpani/documents/dev/paho.mqtt.cpp/src
+    /Users/barfpani/documents/dev/paho.mqtt.c/src
+)
+
+# ───────────────────────────────────────────
+# Link directories where .dylib files exist
+# ───────────────────────────────────────────
+link_directories(
+    /Users/barfpani/documents/dev/paho.mqtt.cpp/build/src
+    /Users/barfpani/documents/dev/paho.mqtt.c/build/src
+)
+
+# ───────────────────────────────────────────
+# Source files
+# ───────────────────────────────────────────
+file(GLOB SRC_FILES
+    "${CMAKE_SOURCE_DIR}/src/*.cpp"
+)
+
+# ───────────────────────────────────────────
+# Create executable
+# ───────────────────────────────────────────
+add_executable(edge_server ${SRC_FILES})
+
+# ───────────────────────────────────────────
+# Link libraries
+# ───────────────────────────────────────────
+target_link_libraries(edge_server
+    paho-mqttpp3
+    paho-mqtt3as
+    sqlite3
+)
+
+# ───────────────────────────────────────────
+# Compiler warnings
+# ───────────────────────────────────────────
+if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(edge_server PRIVATE -Wall -Wextra -Wpedantic)
+endif()
