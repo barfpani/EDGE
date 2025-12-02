@@ -1,0 +1,55 @@
+#pragma once
+
+#include <string>
+#include <vector>
+#include <map>
+#include <unordered_map>
+#include <mutex>
+#include <sqlite3.h>
+#include <nlohmann/json.hpp>
+
+using json = nlohmann::json;
+
+struct MachineRT {
+    double temperature = 0.0;
+    double load = 0.0;
+    double rpm = 0.0;
+    std::string status = "Idle";
+    long last_update = 0; // epoch seconds
+};
+
+class TelemetryDB {
+public:
+    explicit TelemetryDB(const std::string& db_path = "telemetry.db");
+    ~TelemetryDB();
+
+    // realtime cache API (thread-safe)
+    void update_realtime(int id, double temperature, double load, double rpm, const std::string& status);
+    bool get_realtime(int id, MachineRT& out);
+    std::vector<json> get_all_machines();        // returns JSON list
+    json get_machine_by_id(int id);              // returns JSON for one machine
+    json get_stats();
+
+    // persistent/historical
+    void log_event(int machine_id, const std::string& event_type, const std::string& reason, int operator_id = -1);
+    void log_command(int machine_id, const std::string& action, const std::string& payload);
+
+private:
+    // sqlite helpers
+    void init_schema();
+    bool prepare_statements();
+    void finalize_statements();
+
+    sqlite3* db_ = nullptr;
+    std::mutex db_mtx_;                 // protects sqlite and statement usage
+    std::mutex cache_mtx_;              // protects realtime_cache_
+
+    // in-memory cache
+    std::unordered_map<int, MachineRT> realtime_cache_;
+
+    // prepared statements
+    sqlite3_stmt* stmt_insert_event_ = nullptr;
+    sqlite3_stmt* stmt_insert_command_ = nullptr;
+    sqlite3_stmt* stmt_select_machine_meta_ = nullptr;
+    sqlite3_stmt* stmt_insert_machine_meta_ = nullptr;
+};
