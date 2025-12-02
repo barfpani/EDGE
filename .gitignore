@@ -39,7 +39,3 @@
 
 # debug information files
 *.dwo
-
-#Cmake files and directory
-CmakeLists.txt
-build/
