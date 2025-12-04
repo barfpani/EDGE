@@ -9,7 +9,7 @@
 
 class MQTTManager {
 public:
-    explicit MQTTManager(const std::string& address = "tcp://localhost:1883", const std::string& client_id = "EDGE_SERVER");
+     MQTTManager(TelemetryDB* db, const std::string& address = "tcp://localhost:1883", const std::string& client_id = "EDGE_SERVER");
     ~MQTTManager();
 
     //Lifecycle

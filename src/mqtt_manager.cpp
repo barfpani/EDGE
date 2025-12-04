@@ -76,8 +76,9 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
 
 //----------------MQTTManager----------------
 
-MQTTManager::MQTTManager(const std::string& address, const std::string& client_id)
-    : address_(address),
+MQTTManager::MQTTManager(TelemetryDB* db, const std::string& address, const std::string& client_id)
+    : db_(db),
+      address_(address),
       client_id_(client_id),
       client_(address, client_id),
       connected_(false),
