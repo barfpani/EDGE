@@ -14,6 +14,7 @@ TelemetryDB::TelemetryDB(const std::string& db_path) {
         db_ = nullptr;
         return;
     }
+    sqlite3_busy_timeout(db_, 3000); // This will avoid the database getting locked.
     init_schema();
     prepare_statements();
     // Optionally preload machines from DB to cache (skip for now - cold cache)
@@ -108,27 +109,30 @@ void TelemetryDB::finalize_statements() {
 
 // ---------------- REALTIME CACHE API ----------------
 void TelemetryDB::update_realtime(int id, double temperature, double load, double rpm, const std::string& status) {
-    std::lock_guard<std::mutex> lk(cache_mtx_);
-    MachineRT &m = realtime_cache_[id]; // creates if missing
-    m.temperature = temperature;
-    m.load = load;
-    m.rpm = rpm;
-    m.status = status;
-    m.last_update = now_epoch();
+    // 1. This will updates the cache only
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        MachineRT &m = realtime_cache_[id]; // creates if missing
+        m.temperature = temperature;
+        m.load = load;
+        m.rpm = rpm;
+        m.status = status;
+        m.last_update = now_epoch();
+    }    
 
-    // ensure machine metadata exists in machines table (non-blocking metadata insert)
+    // 2. Inserting metadata seperatly to prevetn deadlocks.
     if (db_) {
         std::lock_guard<std::mutex> db_lk(db_mtx_);
-        if (stmt_insert_machine_meta_) {
-            sqlite3_reset(stmt_insert_machine_meta_);
-            sqlite3_bind_int(stmt_insert_machine_meta_, 1, id);
-            std::string name = "Machine " + std::to_string(id);
-            sqlite3_bind_text(stmt_insert_machine_meta_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(stmt_insert_machine_meta_, 3, "simulated", -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int(stmt_insert_machine_meta_, 4, now_epoch());
-            sqlite3_step(stmt_insert_machine_meta_);
-            sqlite3_reset(stmt_insert_machine_meta_);
-        }
+        sqlite3_reset(stmt_insert_machine_meta_)
+        sqlite3_reset(stmt_insert_machine_meta_);
+        sqlite3_bind_int(stmt_insert_machine_meta_, 1, id);
+        std::string name = "Machine " + std::to_string(id);
+        sqlite3_bind_text(stmt_insert_machine_meta_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt_insert_machine_meta_, 3, "simulated", -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(stmt_insert_machine_meta_, 4, now_epoch());
+        sqlite3_step(stmt_insert_machine_meta_);
+        sqlite3_reset(stmt_insert_machine_meta_);
+        
     }
 }
 

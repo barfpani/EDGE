@@ -45,9 +45,9 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
                 if(id < 0) return;
 
                 double temperature = j.value("temperature", 0.0);
-                double load = j.value("value", 0.0);
+                double load = j.value("load", 0.0);
                 double rpm = j.value("rpm", 0.0);
-                std::string status = j.value("status", std::string("Running"));
+                std::string status = j.value("status", std::string("Idle"));
 
                 //Updating realtime DB
                 parent_->db_->update_realtime(id, temperature, load, rpm, status);
@@ -133,6 +133,9 @@ bool MQTTManager::connect_loop(){
             std::cout << "[MQTT] Reconnecting... attempt number " << attempts + 1 << "\n";
             client_.connect(conn_opts_)-> wait();
             connected_ = true;
+
+            setup_subscription(); // Resubscribe to the topics upon reconnection.
+
             std::cout << "[MQTT] Reconnected successfully.\n";
             return true;
         }
@@ -142,10 +145,7 @@ bool MQTTManager::connect_loop(){
         catch(const std::exception& e){
             std::cerr << "[MQTT] Unexpected std::exception: " << e.what() << "\n";
         }
-        catch(const mqtt::exception& e){
-            std::cerr << "[MQTT] Unknown reconnect exception!\n";
-        }
-
+        
         attempts++;
         std::this_thread::sleep_for(std::chrono::seconds(2));
     }
@@ -161,7 +161,12 @@ void MQTTManager::start(){
 
     //this will start background connect loop
     worker_thread_ = std::make_unique<std::thread>([this](){
-        connect_loop();
+        while(running_){
+            if(!connected_){
+                connect_loop();
+            }
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
     });
 }
 

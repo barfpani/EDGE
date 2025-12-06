@@ -11,7 +11,6 @@ HTTPServer::~HTTPServer() { stop(); }
 bool HTTPServer::start(int port) {
     running_ = true;
     server_thread_ = std::thread([this, port]() {
-        httplib::Server svr;
 
         // -----/ping-----
         svr.Get("/ping", [](const httplib::Request&, httplib::Response& res) {
@@ -81,7 +80,7 @@ bool HTTPServer::start(int port) {
             catch(const json::exception& e){
                 res.status = 400;
                 json err = { {"error", "invalid_json"}, {"msg", e.what()} };
-                res.set_content(err.dump(), "applicaton/json");
+                res.set_content(err.dump(), "application/json");
             }
         });
 
@@ -132,7 +131,13 @@ void HTTPServer::stop() {
     if (running_) {
         running_ = false;
         std::cout << "[HTTP] Stopping server...\n";
-        if (server_thread_.joinable())
-            server_thread_.detach();
+
+        // This will stop the server (Unblocks listen())
+        svr.stop();
+
+        // Joining the thread safely
+        if (server_thread_.joinable()){
+            server_thread_.join();
+        }
     }
 }

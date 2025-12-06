@@ -20,6 +20,7 @@ private:
     MQTTManager* mqtt_;
     std::atomic<bool> running_;
     std::thread server_thread_;
+    httplib::Server svr;
 };
 
 #endif
