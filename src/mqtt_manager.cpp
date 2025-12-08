@@ -102,7 +102,7 @@ void MQTTManager::setup_subscriptions(){
     try{
         client_.subscribe("factory/machine/+/telemetry", 1)->wait();
         client_.subscribe("factory/machine/+/status", 1)->wait();
-        std::cout << "[MQTT] Subscribe to telemetry topics \n";
+        std::cout << "[MQTT] Subscribed to telemetry topics \n";
     }
     catch(const mqtt::exception& e){
         std::cerr << "[MQTT] Subscribe error: " << e.what() << "\n"; 
@@ -134,7 +134,7 @@ bool MQTTManager::connect_loop(){
             client_.connect(conn_opts_)-> wait();
             connected_ = true;
 
-            setup_subscription(); // Resubscribe to the topics upon reconnection.
+            setup_subscriptions(); // Resubscribe to the topics upon reconnection.
 
             std::cout << "[MQTT] Reconnected successfully.\n";
             return true;
@@ -155,6 +155,7 @@ bool MQTTManager::connect_loop(){
 }
 void MQTTManager::start(){
     if(running_) return;
+    connect(); //Initial connect attempt
     running_ = true;
 
     setup_callbacks();

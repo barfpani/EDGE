@@ -116,14 +116,14 @@ void TelemetryDB::update_realtime(int id, double temperature, double load, doubl
         m.temperature = temperature;
         m.load = load;
         m.rpm = rpm;
-        m.status = status;
+        m.status = status;  
         m.last_update = now_epoch();
     }    
 
     // 2. Inserting metadata seperatly to prevetn deadlocks.
     if (db_) {
         std::lock_guard<std::mutex> db_lk(db_mtx_);
-        sqlite3_reset(stmt_insert_machine_meta_)
+        sqlite3_reset(stmt_insert_machine_meta_);
         sqlite3_reset(stmt_insert_machine_meta_);
         sqlite3_bind_int(stmt_insert_machine_meta_, 1, id);
         std::string name = "Machine " + std::to_string(id);
