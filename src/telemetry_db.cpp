@@ -15,8 +15,12 @@ TelemetryDB::TelemetryDB(const std::string& db_path) {
         return;
     }
     sqlite3_busy_timeout(db_, 3000); // This will avoid the database getting locked.
+
     init_schema();
     prepare_statements();
+
+    preload_machines();
+
     // Optionally preload machines from DB to cache (skip for now - cold cache)
     std::cout << "[TelemetryDB] DB opened: " << db_path << "\n";
 }
@@ -194,6 +198,35 @@ json TelemetryDB::get_stats() {
     j["idle"] = idle;
     j["suspended"] = suspended;
     return j;
+}
+
+// ----------------Preloaded Metadata for Testing ----------------
+void TelemetryDB::preload_machines(){
+    //creating 5 fake machines for testing.
+    for (int id = 1; id <= 5; id++){
+        
+        //Realtime cache
+        update_realtime(id, 25.0 + id, 50, 1000 + id*100, "Running");
+
+        // Sqlite metadata
+        if(db_){
+            std::lock_guard<std::mutex> lk(db_mtx_);
+            if(stmt_insert_machine_meta_){
+                sqlite3_reset(stmt_insert_machine_meta_);
+                sqlite3_bind_int(stmt_insert_machine_meta_, 1, id);
+
+                std::string name = "Machine " + std::to_string(id);
+                sqlite3_bind_text(stmt_insert_machine_meta_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+
+                sqlite3_bind_text(stmt_insert_machine_meta_, 3, "test_loader", -1, SQLITE_TRANSIENT);
+                sqlite3_bind_int(stmt_insert_machine_meta_, 4, now_epoch());
+
+                sqlite3_step(stmt_insert_machine_meta_);
+                sqlite3_reset(stmt_insert_machine_meta_);
+            }
+        }
+    }
+    std::cout << "[TelemetryDB] Preloaded 5 test machines.\n";
 }
 
 // ---------------- HISTORICAL LOGGING ----------------

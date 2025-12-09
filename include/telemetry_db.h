@@ -30,6 +30,9 @@ public:
     json get_machine_by_id(int id);              // returns JSON for one machine
     json get_stats();
 
+    // Test data
+    void preload_machines();
+
     // persistent/historical
     void log_event(int machine_id, const std::string& event_type, const std::string& reason, int operator_id = -1);
     void log_command(int machine_id, const std::string& action, const std::string& payload);
