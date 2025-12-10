@@ -51,10 +51,11 @@ bool HTTPServer::start(int port) {
 
                 int machine_id = j["machine_id"];
                 std::string action = j["action"];
+                std::string reason = j.value("reason", "operator");
 
                 //publish via MQTT
-                std::string topic = "factory/machine/" + std::to_string(machine_id) + "/command";
-                mqtt_->publish(topic, j.dump());
+                std::string topic = "factory/machine/" + std::to_string(machine_id) + "/command. Reason: " + std::string(reason);
+                mqtt_->publish(topic, j.dump(), reason);
 
                 //------Realtime update------
                 if(action == "start" || action == "resume") {

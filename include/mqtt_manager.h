@@ -23,7 +23,7 @@ public:
 
     //runtime API
     void subscribe(const std::string& topic);
-    void publish(const std::string& topic, const std::string& payload);
+    void publish(const std::string& topic, const std::string& payload, std::string& reason);
 
     // wiring to DB
     void set_db(TelemetryDB* db) { db_ = db; }

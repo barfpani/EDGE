@@ -155,7 +155,7 @@ bool MQTTManager::connect_loop(){
 }
 void MQTTManager::start(){
     if(running_) return;
-    connect(); //Initial connect attempt
+    connect(); //Initial connect
     running_ = true;
 
     setup_callbacks();
@@ -205,7 +205,7 @@ void MQTTManager::subscribe(const std::string& topic){
     }
 }
 
-void MQTTManager::publish(const std::string& topic, const std::string& payload){
+void MQTTManager::publish(const std::string& topic, const std::string& payload, std::string& reason){
     if(!connected_){
         std::cerr << "[MQTT] Publish failed: not connected\n";
         return;
