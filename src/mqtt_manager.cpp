@@ -27,23 +27,27 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
         }
 
         void message_arrived(mqtt::const_message_ptr msg) override{
-            try{
-                const std::string topic = msg->get_topic();
-                const std::string payload = msg->to_string();
-                std::cout << "[MQTT RX]" << topic << " -> " << payload << "\n";
 
+            try{
+                const std::string payload = msg->to_string();
+
+                // Parsing JSON payload
+                auto j = json::parse(payload);
+                
+                //Extracting machine id from the payload
+                int id = j.value("machine_id", -1);
+
+                std::cout << "[MQTT] Telemetry received from machine: " << id << " Payload: " << payload << "\n";
+                
                 if(!parent_-> db_){
                     //Eat 5star and do nothing, just log.
                     return;
                 }
 
-                //Trying parsing JSON adnd update DB
-                auto j = json::parse(payload);
-
-                //Standard telemetry expected fields: machine_id, temperature, load, rpm status
-                int id = j.value("machine_id", -1);
+                //Return if no valid machine id
                 if(id < 0) return;
 
+                // Standard telemetry expected fields: machine_id, temperature, load, rpm status
                 double temperature = j.value("temperature", 0.0);
                 double load = j.value("load", 0.0);
                 double rpm = j.value("rpm", 0.0);
@@ -115,6 +119,9 @@ bool MQTTManager::connect(){
         client_.connect(conn_opts_)-> wait();
         connected_ = true;
         std::cout << "[MQTT] Connected successfully\n";
+
+        setup_subscriptions(); // This will subscribe to the topics on initial connection.
+
         return true;
     }
     catch(const mqtt::exception& e){

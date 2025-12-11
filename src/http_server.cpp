@@ -106,6 +106,10 @@ bool HTTPServer::start(int port) {
                 db_->log_event(id, "Suspend", reason);
 
                 res.set_content(R"({"Status":"machine_suspended})", "application/json");
+                
+                std::string topic = "factory/machine/" + std::to_string(id) + "/suspend. Reason: " + std::string(reason);
+                mqtt_->publish(topic, R"({"status":"suspended"})", reason);
+
             }
             catch (const json::exception& e){
                 res.status = 400;
