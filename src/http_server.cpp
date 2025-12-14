@@ -77,7 +77,7 @@ bool HTTPServer::start(int port) {
                 };
 
                 res.set_content(resp.dump(), "application/json");
-            }
+            } 
             catch(const json::exception& e){
                 res.status = 400;
                 json err = { {"error", "invalid_json"}, {"msg", e.what()} };
