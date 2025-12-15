@@ -116,17 +116,32 @@ void TelemetryDB::finalize_statements() {
 // ---------------- REALTIME CACHE API ----------------
 void TelemetryDB::update_realtime(int id, double temperature, double load, double rpm, const std::string& status) {
     // 1. This will updates the cache only
+
+    bool is_new = false;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        MachineRT &m = realtime_cache_[id]; // creates if missing
+
+        //Checks if machine already exists or not.
+        if(realtime_cache_.fine(id) == realtime_cache_.end()){
+            is_new = true;
+        }
+        
+        // Creates or updates entry
+        MachineRT &m = realtime_cache_[id]; 
         m.temperature = temperature;
         m.load = load;
         m.rpm = rpm;
         m.status = status;  
         m.last_update = now_epoch();
-    }    
+    }
+    
+    // Logging outside the mutex (IMP)
+    if(is_new){
+        std::cout << "[TelemetryDB] New machine discovered: " << id << "\n";
+    }
 
-    // 2. Inserting metadata seperatly to prevetn deadlocks.
+
+    // 2. Inserting metadata seperatly to prevent deadlocks.
     if (db_) {
         std::lock_guard<std::mutex> db_lk(db_mtx_);
         sqlite3_reset(stmt_insert_machine_meta_);
@@ -202,7 +217,7 @@ json TelemetryDB::get_stats() {
     return j;
 }
 
-// ----------------Preloaded Metadata for Testing ----------------
+// ----------------Preloaded Metadata for Testing / Dev mode ----------------
 void TelemetryDB::preload_machines(){
     //creating 5 fake machines for testing.
     for (int id = 1; id <= 5; id++){
