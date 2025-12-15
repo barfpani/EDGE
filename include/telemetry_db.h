@@ -20,7 +20,7 @@ struct MachineRT {
 
 class TelemetryDB {
 public:
-    explicit TelemetryDB(const std::string& db_path = "telemetry.db");
+    explicit TelemetryDB(const std::string& db_path = "telemetry.db", bool prelaod = false);
     ~TelemetryDB();
 
     // realtime cache API (thread-safe)

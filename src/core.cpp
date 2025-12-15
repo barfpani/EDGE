@@ -15,7 +15,7 @@ Core::~Core() {
 }
 
 bool Core::init() {
-    db_ = std::make_unique<TelemetryDB>();
+    db_ = std::make_unique<TelemetryDB>("telemetry.db", true);          // This is dev mode with preloaded test data. To change the mode, set second param to "false".
     mqtt_ = std::make_unique<MQTTManager>(db_.get());
 
     //starting the MQTT

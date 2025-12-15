@@ -35,7 +35,10 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
                 auto j = json::parse(payload);
                 
                 //Extracting machine id from the payload
-                int id = j.value("machine_id", -1);
+                int id = j.contains("machine_id")
+                 ? j["machine_id"].get<int>()
+                 : j.value("machineId", -1);
+
 
                 std::cout << "[MQTT] Telemetry received from machine: " << id << " Payload: " << payload << "\n";
                 
@@ -106,7 +109,7 @@ void MQTTManager::setup_subscriptions(){
     try{
         client_.subscribe("factory/machine/+/telemetry", 1)->wait();
         client_.subscribe("factory/machine/+/status", 1)->wait();
-        std::cout << "[MQTT] Subscribed to telemetry topics \n";
+        std::cout << "[MQTT] Subscribed to EDGE simulator topics \n";
     }
     catch(const mqtt::exception& e){
         std::cerr << "[MQTT] Subscribe error: " << e.what() << "\n"; 
@@ -157,7 +160,7 @@ bool MQTTManager::connect_loop(){
         std::this_thread::sleep_for(std::chrono::seconds(2));
     }
     std::cout << "[MQTT] Reconnection failed after 10 attempts. Shutting MQTT down.\n";
-    connected_ = false;
+    running_ = false;
     return false;
 }
 void MQTTManager::start(){

@@ -8,7 +8,7 @@ static long now_epoch() {
     return static_cast<long>(duration_cast<seconds>(system_clock::now().time_since_epoch()).count());
 }
 
-TelemetryDB::TelemetryDB(const std::string& db_path) {
+TelemetryDB::TelemetryDB(const std::string& db_path, bool preload) {
     if (sqlite3_open(db_path.c_str(), &db_) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] Failed to open DB: " << sqlite3_errmsg(db_) << "\n";
         db_ = nullptr;
@@ -19,9 +19,11 @@ TelemetryDB::TelemetryDB(const std::string& db_path) {
     init_schema();
     prepare_statements();
 
-    preload_machines();
+    // This will be used when we want to initiate in dev mode.
+    if(preload){
+        preload_machines();
+    }
 
-    // Optionally preload machines from DB to cache (skip for now - cold cache)
     std::cout << "[TelemetryDB] DB opened: " << db_path << "\n";
 }
 
