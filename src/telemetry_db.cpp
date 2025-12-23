@@ -122,7 +122,7 @@ void TelemetryDB::update_realtime(int id, double temperature, double load, doubl
         std::lock_guard<std::mutex> lk(cache_mtx_);
 
         //Checks if machine already exists or not.
-        if(realtime_cache_.fine(id) == realtime_cache_.end()){
+        if(realtime_cache_.find(id) == realtime_cache_.end()){ 
             is_new = true;
         }
         

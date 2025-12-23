@@ -15,7 +15,7 @@ Core::~Core() {
 }
 
 bool Core::init() {
-    db_ = std::make_unique<TelemetryDB>("telemetry.db", false);          // The second parameter indicates no preload of the test data, The server is in simulation mode.
+    db_ = std::make_unique<TelemetryDB>("telemetry.db", true);          // The second parameter indicates that there will be preloaded metadata, The server is in Dev mode.
     mqtt_ = std::make_unique<MQTTManager>(db_.get());
 
     //starting the MQTT
