@@ -44,3 +44,64 @@ void Core::shutdown() {
     http_.reset();
     std::cout << "[Core] Clean shutdown.\n";
 }
+
+//This is a Machine registry, Think of this as a "Invariant Enforcer"
+
+MachineState& Core::get_or_create_machine(
+    const std::string& machine_id
+) {
+    std::lock_guard<std::mutex> locks(machines_mtx_);
+
+    auto it = machines_.find(machine_id);
+    if(it == machines_.end()){
+        auto res = machines_. emplace(
+            machine_id,
+            MachineState{machine_id}
+        );
+        return res.first->second;
+    }
+
+    return it->second;
+}
+
+//These will be called by MQTTManager
+
+void Core::on_machine_status(
+    cosnt std::string machine_id,
+    uint64_t production_count,
+    uint32_t cycle_time_ms,
+    uint64_t timestamp_ms
+){
+    //Updating in-memory state
+    auto& m = get_or_create_machine(machine_id);
+
+    m.production_count   = production_count;
+    m.last_cycle_time_ms = cycle_time_ms;
+    m.last_seen_ts_ms    = timestamp_ms;
+    m.running            = true;
+
+    //Now for persistent
+    id(db_){
+        db_->insert_machine_status(
+            machine_id,
+            production_count,
+            cycle_time_ms,
+            timestamp_ms
+        );
+    }
+}
+
+bool Core::get_machine_state(
+    const std::string& machine_id,
+    MachineState& out
+)   const {
+        std::lock_guard<std::mutex> lock(machine_mtx_);
+
+        auto it = machines_.find(machine_id);
+        if(it == machines_.end()) {
+            return false;
+        }
+
+        out = it->second;
+        return true;
+}
