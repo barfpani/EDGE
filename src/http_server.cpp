@@ -54,7 +54,7 @@ bool HTTPServer::start(int port) {
                 std::string reason = j.value("reason", "operator");
 
                 //publish via MQTT
-                std::string topic = "factory/machine/" + std::to_string(machine_id) + "/command. Reason: " + std::string(reason);
+                std::string topic = "factory/machine/command/" + std::to_string(machine_id) + ". ";
                 mqtt_->publish(topic, j.dump(), reason);
 
                 //------Realtime update------

@@ -88,7 +88,7 @@ MQTTManager::MQTTManager(TelemetryDB* db, const std::string& address, const std:
       address_(address),
       client_id_(client_id),
       client_(address, client_id),
-      connected_(false),
+      connected_(false), 
       running_(false)
 {
     conn_opts_.set_clean_session(true);
@@ -107,8 +107,8 @@ void MQTTManager::setup_callbacks(){
 void MQTTManager::setup_subscriptions(){
     //these are the topics for testing, when connecting to the simulator, these will change.
     try{
-        client_.subscribe("factory/machine/+/telemetry", 1)->wait();
-        client_.subscribe("factory/machine/+/status", 1)->wait();
+        client_.subscribe("#", 1)->wait();
+        //client_.subscribe("factory/machine/+/status", 1)->wait();
         std::cout << "[MQTT] Subscribed to EDGE simulator topics \n";
     }
     catch(const mqtt::exception& e){
@@ -224,7 +224,7 @@ void MQTTManager::publish(const std::string& topic, const std::string& payload, 
         auto msg = mqtt::make_message(topic, payload);
         msg->set_qos(1);
         client_.publish(msg);
-        std::cout << "[MQTT] Published to " << topic << "\n";
+        std::cout << "[MQTT] Published to " << topic << "Reason: " << reason << ".\n";
     }
     catch(const mqtt::exception& e){
         std::cerr << "[MQTT] Publish error: " << e.what() << "\n";
