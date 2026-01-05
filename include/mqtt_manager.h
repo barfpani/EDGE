@@ -7,9 +7,27 @@
 #include <atomic>
 #include <mqtt/async_client.h>
 
+//Event sink interface for MQTT callbacks
+
+class IMachineEventSink(){
+    public:
+        virtual ~IMachineEventSink() = default;
+
+        virtual void on_machine_status(
+            const std::string machine_id,
+            uint64_t production_count,
+            uint32_t cycle_time_ms, 
+            uint64_t timestamp_ms
+        ) = 0;
+};
+
 class MQTTManager {
 public:
-     MQTTManager(TelemetryDB* db, const std::string& address = "tcp://localhost:1883", const std::string& client_id = "EDGE_SERVER");
+     MQTTManager(TelemetryDB* db, IMachineEventSink* sink, 
+        const std::string& address = "tcp://localhost:1883", 
+        const std::string& client_id = "EDGE_SERVER"
+    );
+
     ~MQTTManager();
 
     //Lifecycle
@@ -36,8 +54,13 @@ private:
     void setup_callbacks();
     void setup_subscriptions();
 
+    // simulator helpers
+    void handle_status_message(const std::string topic, const std::string payload);
+    static bool extract_machine_id(const std::string topic, std::string& out_machine_id);
+
     //members
     TelemetryDB* db_ = nullptr;         //not owned
+    IMachineEventSink* event_sink_ = nullptr;       //not owned 
 
     std::string address_;
     std::string client_id_;
