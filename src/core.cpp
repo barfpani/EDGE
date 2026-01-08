@@ -16,9 +16,9 @@ Core::~Core() {
 
 bool Core::init() {
     db_ = std::make_unique<TelemetryDB>("telemetry.db", false);          // The second parameter indicates that there will be no preloaded machines, In simulation MODE.
-    mqtt_ = std::make_unique<MQTTManager>(db_.get());
 
     //starting the MQTT
+    mqtt_ = std::make_unique<MQTTManager>(db_.get());
     mqtt_ -> start();
 
     //starting HTTP server
@@ -50,7 +50,7 @@ void Core::shutdown() {
 MachineState& Core::get_or_create_machine(
     const std::string& machine_id
 ) {
-    std::lock_guard<std::mutex> locks(machines_mtx_);
+    std::lock_guard<std::mutex> lock(machine_mtx_);
 
     auto it = machines_.find(machine_id);
     if(it == machines_.end()){
@@ -67,7 +67,7 @@ MachineState& Core::get_or_create_machine(
 //These will be called by MQTTManager
 
 void Core::on_machine_status(
-    cosnt std::string machine_id,
+    const std::string& machine_id,
     uint64_t production_count,
     uint32_t cycle_time_ms,
     uint64_t timestamp_ms
@@ -81,7 +81,7 @@ void Core::on_machine_status(
     m.running            = true;
 
     //Now for persistent
-    id(db_){
+    if(db_){
         db_->insert_machine_status(
             machine_id,
             production_count,

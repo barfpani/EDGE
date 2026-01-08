@@ -30,6 +30,8 @@ public:
     json get_machine_by_id(int id);              // returns JSON for one machine
     json get_stats();
 
+    void insert_machine_status(const std::string& machine_id, uint64_t production_count, uint32_t cycle_time_ms, uint64_t timestamp_ms);
+
     // Test data
     void preload_machines();
 

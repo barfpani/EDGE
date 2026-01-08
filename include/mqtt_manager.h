@@ -9,7 +9,7 @@
 
 //Event sink interface for MQTT callbacks
 
-class IMachineEventSink(){
+class IMachineEventSink{
     public:
         virtual ~IMachineEventSink() = default;
 
@@ -23,10 +23,7 @@ class IMachineEventSink(){
 
 class MQTTManager {
 public:
-     MQTTManager(TelemetryDB* db, IMachineEventSink* sink, 
-        const std::string& address = "tcp://localhost:1883", 
-        const std::string& client_id = "EDGE_SERVER"
-    );
+     MQTTManager(TelemetryDB* db, IMachineEventSink* sink = nullptr, const std::string& address = "tcp://localhost:1883", const std::string& client_id = "EDGE_SERVER");
 
     ~MQTTManager();
 

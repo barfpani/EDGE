@@ -39,9 +39,11 @@ public:
     void on_machine_status(
         const std::string& machine_id,
         uint64_t production_count,
-        uint64_t cycle_time_ms,
+        uint32_t cycle_time_ms,
         uint64_t timestamp_ms
     );
+
+    bool get_machine_state(const std::string& machine_id, MachineState& out ) const; 
 
 private:
 

@@ -6,7 +6,7 @@
 
 using json = nlohmann::json;
 
-//----------------- Callback Definition -------------------
+//----------------- Callback Implementation -------------------
 class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt::iaction_listener {
     public:
         Callback(MQTTManager* parent) : parent_(parent) {}
@@ -27,14 +27,33 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
         }
 
         void message_arrived(mqtt::const_message_ptr msg) override{
+            
+            if(!msg) return;
 
             try{
+                const std::string topic = msg->get_topic();
                 const std::string payload = msg->to_string();
 
                 // Parsing JSON payload
                 auto j = json::parse(payload);
                 
-                //Extracting machine id from the payload
+                std::cout << "[MQTT] Message arrived from topic: " << topic << "\n";
+
+                //Temporary extraction of machine id from payload
+
+                std::stringstream ss(topic);
+                std::string part;
+                std::vector<std::string> parts;
+
+                while (std::getline(ss, part, '/')) {
+                    parts.push_back(part);
+                }   
+
+                if (parts.size() >= 4) {
+                    std::cout << "[MQTT] Machine from topic: " << topic << "\t" <<  parts[3] << "\n";
+                }
+
+                //Extracting machine id from the payload (This is temporary, will be from the topic later)
                 int id = j.contains("machine_id")
                  ? j["machine_id"].get<int>()
                  : j.value("machineId", -1);
@@ -81,10 +100,11 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
         MQTTManager* parent_;
 };
 
-//----------------MQTTManager----------------
+//----------------Constructor/Destructor----------------
 
-MQTTManager::MQTTManager(TelemetryDB* db, const std::string& address, const std::string& client_id)
+MQTTManager::MQTTManager(TelemetryDB* db, IMachineEventSink* sink, const std::string& address, const std::string& client_id)
     : db_(db),
+      event_sink_(sink),
       address_(address),
       client_id_(client_id),
       client_(address, client_id),
@@ -105,10 +125,15 @@ void MQTTManager::setup_callbacks(){
 }
 
 void MQTTManager::setup_subscriptions(){
-    //these are the topics for testing, when connecting to the simulator, these will change.
+
     try{
-        client_.subscribe("#", 1)->wait();
-        //client_.subscribe("factory/machine/+/status", 1)->wait();
+
+        //client_.subscribe("factory/machine/+/status", 1)->wait();         
+        //clinet_.subscribe("factory/machine/+/telemetry", 1)->wait();      // <- These are for testing with the pre-loaded machines.
+        //std::cout << "[MQTT] Subscribed to localtopics for testing \n";
+
+
+        client_.subscribe("+/edge/+/+/+", 1)->wait();                       // This is for the simulator.
         std::cout << "[MQTT] Subscribed to EDGE simulator topics \n";
     }
     catch(const mqtt::exception& e){
@@ -165,10 +190,11 @@ bool MQTTManager::connect_loop(){
 }
 void MQTTManager::start(){
     if(running_) return;
-    connect(); //Initial connect
-    running_ = true;
 
-    setup_callbacks();
+    setup_callbacks();          // Setup callback is used first so that we can handle retained messages on initial connection
+    connect();                  // Initial connect
+
+    running_ = true;
 
     //this will start background connect loop
     worker_thread_ = std::make_unique<std::thread>([this](){
@@ -176,7 +202,7 @@ void MQTTManager::start(){
             if(!connected_){
                 connect_loop();
             }
-            std::this_thread::sleep_for(std::chrono::seconds(1));
+            std::this_thread::sleep_for(std::chrono::seconds(2));
         }
     });
 }

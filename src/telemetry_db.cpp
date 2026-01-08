@@ -217,6 +217,12 @@ json TelemetryDB::get_stats() {
     return j;
 }
 
+void TelemetryDB::insert_machine_status(const std::string& machine_id, uint64_t production_count, uint32_t cycle_time_ms, uint64_t timestamp_ms){
+    // TEMPORARY STUB
+    // Intentionally left blank
+    // Will be implemeneted after simulator validation.
+}
+
 // ----------------Preloaded Metadata for Testing / Dev mode ----------------
 void TelemetryDB::preload_machines(){
     //creating 5 fake machines for testing.
