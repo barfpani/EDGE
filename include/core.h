@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <mutex>
 #include <cstdint>
+#include <optional>
 
 
 //Forward declarations
@@ -16,15 +17,36 @@ class HTTPServer;
 
 //Machine runtime state
 struct MachineState{
-    
+
+    // Identity
     std::string machine_id;
 
+    // Telemetry (Last-known, partial updates allowed here)
     uint64_t production_count = 0;
     uint64_t last_seen_ts_ms = 0;
+
+    // Time awareness
     uint32_t last_cycle_time_ms = 0;
 
-    bool running = false;
+    //Oprional contextual IDs (numeric, last known)
+    // IMP
+    // - These are NOT invariants
+    // - They may be absent (null in payload)
+    // - They are updated only when present
+    std::optional<uint32_t> product_id;
+    std::optional<uint32_t> operation_id;
+    std::optional<uint32_t> operator_id;
+
+    // Derived
+    bool seen = false;           // ever seen on the wire.
+    bool producing = false;      // Derived from payload overtime. (Not a raw payload field).
+
+    // Construction
+    explicit MachineState(const std::string& id)
+        : machine_id(id){}
 };
+
+// Core Orchestrator
 
 class Core {
 public:

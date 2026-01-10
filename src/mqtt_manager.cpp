@@ -31,35 +31,39 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
             if(!msg) return;
 
             try{
-                const std::string topic = msg->get_topic();
-                const std::string payload = msg->to_string();
 
-                // Parsing JSON payload
+                //This is just an temporary step until full migration is completed.
+                const std::string payload = msg->to_string();
                 auto j = json::parse(payload);
                 
+                //Temporary: extracting machine id from payload as well to not break existing server
+                int id = j.contains("machine_id")
+                 ? j["machine_id"].get<int>()
+                 : j.value("machineId", -1);
+
+
+                // Here the extracting of machine id from topic is done.
+                const std::string topic = msg->get_topic();
+
                 std::cout << "[MQTT] Message arrived from topic: " << topic << "\n";
 
-                //Temporary extraction of machine id from payload
-
+                // Splitting topic to extract machine id.
                 std::stringstream ss(topic);
                 std::string part;
                 std::vector<std::string> parts;
 
                 while (std::getline(ss, part, '/')) {
                     parts.push_back(part);
-                }   
+                }                   
+                // Validate topic shape before extracting machine id
+                // <tenant>/edge/<controller>/<machine>/<suffix>
 
-                if (parts.size() >= 4) {
-                    std::cout << "[MQTT] Machine from topic: " << topic << "\t" <<  parts[3] << "\n";
+                if (parts.size() >5 && parts[1] != "edge") {
+                    // Not a simulator topic, ignore.
                 }
 
-                //Extracting machine id from the payload (This is temporary, will be from the topic later)
-                int id = j.contains("machine_id")
-                 ? j["machine_id"].get<int>()
-                 : j.value("machineId", -1);
-
-
-                std::cout << "[MQTT] Telemetry received from machine: " << id << " Payload: " << payload << "\n";
+                const std::string machine_id = parts[3];
+                std::cout << "[MQTT] Telemetry received from machine: " << machine_id << "\n";
                 
                 if(!parent_-> db_){
                     //Eat 5star and do nothing, just log.

@@ -219,8 +219,8 @@ json TelemetryDB::get_stats() {
 
 void TelemetryDB::insert_machine_status(const std::string& machine_id, uint64_t production_count, uint32_t cycle_time_ms, uint64_t timestamp_ms){
     // TEMPORARY STUB
-    // Intentionally left blank
-    // Will be implemeneted after simulator validation.
+    // Purpose: allow core to operate with strig based identity.
+    // Real peristence will be done after the completion of migration.
 }
 
 // ----------------Preloaded Metadata for Testing / Dev mode ----------------

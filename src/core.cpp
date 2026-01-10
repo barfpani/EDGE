@@ -39,9 +39,9 @@ void Core::run() {
 
 void Core::shutdown() {
     std::cout << "[Core] Shutting down modules...\n";
-    mqtt_.reset();
-    db_.reset();
     http_.reset();
+    db_.reset();
+    mqtt_.reset();
     std::cout << "[Core] Clean shutdown.\n";
 }
 
