@@ -66,21 +66,36 @@ MachineState& Core::get_or_create_machine(
 
 //These will be called by MQTTManager
 
+
 void Core::on_machine_status(
     const std::string& machine_id,
     uint64_t production_count,
     uint32_t cycle_time_ms,
     uint64_t timestamp_ms
-){
-    //Updating in-memory state
-    auto& m = get_or_create_machine(machine_id);
+) {
+    std::lock_guard<std::mutex> lock(machine_mtx_);
 
-    m.production_count   = production_count;
-    m.last_cycle_time_ms = cycle_time_ms;
-    m.last_seen_ts_ms    = timestamp_ms;
-    m.running            = true;
+    // Get or create machine
+    MachineState& m = get_or_create_machine(machine_id);
 
-    //Now for persistent
+    //code invariants
+    m.seen = true;
+    m.last_seen_ts_ms = timestamp_ms;
+
+    //derived producing logoc
+    //Producing is true only if production count is increased
+    if(production_count > m.production_count){
+        m.producing = true;
+    }
+    else{
+        m.producing = false;
+    }
+
+    //update telemetry (last known)
+    m.production_count = production_count;
+    m.last_cycle_time_ms = static_cast<int32_t>(cycle_time_ms);
+
+    //persistence (semantic, temporary right now)
     if(db_){
         db_->insert_machine_status(
             machine_id,

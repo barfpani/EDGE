@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 #include <chrono>
 #include <thread>
+#include <optional>
 
 using json = nlohmann::json;
 
@@ -41,6 +42,22 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
                  ? j["machine_id"].get<int>()
                  : j.value("machineId", -1);
 
+                // Here the optional attributes are extracted if present.
+                std::optional<uint32_t> product_id;
+                std::optional<uint32_t> operation_id;
+                std::optional<uint32_t> operator_id;
+
+                if(j.contains("product_id") && !j["product_id"].is_null()){
+                    product_id = j["product_id"].get<uint32_t>();
+                }
+
+                if(j.contains("operation_id") && !j["operation_id"].is_null()){
+                    operation_id = j["operation_id"].get<uint32_t>();
+                }
+
+                if(j.contains("operator_id") && !j["operator_id"].is_null()){
+                    operator_id = j["operator_id"].get<uint32_t>();
+                }
 
                 // Here the extracting of machine id from topic is done.
                 const std::string topic = msg->get_topic();

@@ -33,7 +33,7 @@ struct MachineState{
     // - These are NOT invariants
     // - They may be absent (null in payload)
     // - They are updated only when present
-    std::optional<uint32_t> product_id;
+    std::optio  nal<uint32_t> product_id;
     std::optional<uint32_t> operation_id;
     std::optional<uint32_t> operator_id;
 
