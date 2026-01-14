@@ -27,7 +27,7 @@ bool Core::init() {
     //starting HTTP server
     http_ = std::make_unique<HTTPServer>(this);
     http_-> start(8080);
-    
+
     return true;
 }
 
@@ -114,6 +114,11 @@ void Core::on_machine_status(
 
     if(operator_id.has_value()){
         m.operator_id = operator_id;
+    }
+
+    //Simulator reported state update (if present)
+    if(state.has_value()){
+        m.reported_state = state.value();
     }
 
     //persistence (semantic, temporary right now)
