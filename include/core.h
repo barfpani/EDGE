@@ -14,6 +14,13 @@ class MQTTManager;
 class TelemetryDB;
 class HTTPServer;
 
+// State Enum
+enum class Sim_state : uint8_t {
+    RUNNING   = 0,
+    IDLE      = 1,
+    BREAKDOWN = 2, 
+    SUSPEND   = 3
+};
 
 //Machine runtime state
 struct MachineState{
@@ -28,12 +35,15 @@ struct MachineState{
     // Time awareness
     uint32_t last_cycle_time_ms = 0;
 
+    //What the simulator CLAIMS the machine is doing (This is temporary, and will be changed before the trials)
+    Sim_state reported_state = Sim_state::IDLE;
+
     //Oprional contextual IDs (numeric, last known)
     // IMP
     // - These are NOT invariants
     // - They may be absent (null in payload)
     // - They are updated only when present
-    std::optio  nal<uint32_t> product_id;
+    std::optional<uint32_t> product_id;
     std::optional<uint32_t> operation_id;
     std::optional<uint32_t> operator_id;
 
@@ -63,6 +73,10 @@ public:
         uint64_t production_count,
         uint32_t cycle_time_ms,
         uint64_t timestamp_ms
+        std::optional<uint32_t> product_id,
+        std::optional<uint32_t> operation_id,
+        std::optional<uint32_t> operator_id,
+        std::optional<Sim_state> state
     );
 
     bool get_machine_state(const std::string& machine_id, MachineState& out ) const; 
