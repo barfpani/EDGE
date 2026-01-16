@@ -78,7 +78,8 @@ void Core::on_machine_status(
     uint64_t timestamp_ms,
     std::optional<uint32_t> product_id,
     std::optional<uint32_t> operation_id,
-    std::optional<uint32_t> operator_id
+    std::optional<uint32_t> operator_id,
+    std::optional<Sim_state> state
 ) {
     std::lock_guard<std::mutex> lock(machine_mtx_);
 

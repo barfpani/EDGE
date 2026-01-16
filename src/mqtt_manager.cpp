@@ -29,7 +29,7 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
 
         void message_arrived(mqtt::const_message_ptr msg) override{
             
-            if(!msg) return;
+            if(!msg || !parent_) return;
 
             try{
 
@@ -37,11 +37,38 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
                 const std::string payload = msg->to_string();
                 auto j = json::parse(payload);
                 
-                //Temporary: extracting machine id from payload as well to not break existing server
+                //Temporary: extracting machine id from payload as well to not break existing server (Legacy support)
                 int id = j.contains("machine_id")
                  ? j["machine_id"].get<int>()
                  : j.value("machineId", -1);
 
+
+                // Here the extracting of machine id from topic is done.
+                const std::string topic = msg->get_topic();
+ 
+                std::cout << "[MQTT] Message arrived from topic: " << topic << "\n";
+
+                // Extracting machine id from topic (<tenant>/edge/<controller>/<machine>/<suffix>)
+                std::string machine_id;
+                {
+                    std::stringstream ss(topic);
+                    std::string part;
+                    std::vector<std::string> parts;
+                
+                    while (std::getline(ss, part, '/')) {
+                        parts.push_back(part);
+                    }
+
+                    // Validating topic shape before extracting machine id
+                    // <tenant>/edge/<controller>/<machine>/<suffix>
+                    if (parts.size() >5 || parts[1] != "edge") {
+                        return; // Not a simulator topic, ignore.
+                    }
+    
+                    machine_id = parts[3];
+                }    
+                std::cout << "[MQTT] Telemetry received from machine: " << machine_id << "\n";
+                    
                 // Here the optional attributes are extracted if present.
                 std::optional<uint32_t> product_id;
                 std::optional<uint32_t> operation_id;
@@ -59,55 +86,62 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
                     operator_id = j["operator_id"].get<uint32_t>();
                 }
 
-                // Here the extracting of machine id from topic is done.
-                const std::string topic = msg->get_topic();
+                //Extracting simulator state if present
+                 std::optional<Sim_state> state;
 
-                std::cout << "[MQTT] Message arrived from topic: " << topic << "\n";
-
-                // Splitting topic to extract machine id.
-                std::stringstream ss(topic);
-                std::string part;
-                std::vector<std::string> parts;
-
-                while (std::getline(ss, part, '/')) {
-                    parts.push_back(part);
-                }                   
-                // Validate topic shape before extracting machine id
-                // <tenant>/edge/<controller>/<machine>/<suffix>
-
-                if (parts.size() >5 && parts[1] != "edge") {
-                    // Not a simulator topic, ignore.
+                if(j.contains("status") && j["status"].is_number_integer()) {
+                    switch(raw) {
+                        case 0: state = Sim_state::RUNNING;     break;
+                        case 1: state = Sim_state::IDLE;        break;
+                        case 2: state = Sim_state::BREAKDOWN;   break;
+                        case 3: state = Sim_state::SUSPEND;     break;
+                        default:
+                            std::cerr << "[MQTT] Unknown status value: " << static_cast<int>(raw) << "\n";
+                            break;
+                    }
                 }
 
-                const std::string machine_id = parts[3];
-                std::cout << "[MQTT] Telemetry received from machine: " << machine_id << "\n";
-                
-                if(!parent_-> db_){
-                    //Eat 5star and do nothing, just log.
-                    return;
+                // Telemetry fields (Safe defaults)
+
+                uint64_t production_count = j.value("production_count", static_cast<uint64_t>(0));
+
+                uint32_t cycle_time_ms = j.value("cycle_time_ms", static_cast<uint32_t>(0));
+
+                uint64_t timestamp_ms = j.value("timestamp_ms",static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count()));
+
+            
+                // Forwarding to Core (authororitative state manager)
+                parent_->core_->on_machine_status(
+                    machine_id,
+                    production_count,
+                    cycle_time_ms,
+                    timestamp_ms,
+                    product_id,
+                    operation_id,
+                    operator_id,
+                    state
+                );
+
+                // Legacy DB Path (Refactored and simplified)
+                if(parent_-> db_ && id >= 0){
+                    parent_-> db_-> update_realtime(
+                        id,
+                        j.value("temperature", 0.0),
+                        j.value("load", 0.0),
+                        j.value("rpm", 0.0),
+                        j.value("status", "Idle")
+                    );
+
+                    if(j.contains("event")){
+                        parent_->db_-> log_event(
+                            id,
+                            j["event"].get<std::string>(),
+                            j.value("reason", std::string(""))
+                        );
+                    }
                 }
-
-                //Return if no valid machine id
-                if(id < 0) return;
-
-                // Standard telemetry expected fields: machine_id, temperature, load, rpm status
-                double temperature = j.value("temperature", 0.0);
-                double load = j.value("load", 0.0);
-                double rpm = j.value("rpm", 0.0);
-                std::string status = j.value("status", std::string("Idle"));
-
-                //Updating realtime DB
-                parent_->db_->update_realtime(id, temperature, load, rpm, status);
-
-                //if the message contains an explicit event like suspension, then we'll log it.
-                if(j.contains("event")){
-                    std::string ev = j["event"].get<std::string>();
-                    std::string reason = j.value("reason", std::string(""));
-                    parent_->db_->log_event(id, ev, reason);
-                }
-            }
-            catch(const json::parse_error& e){
-                std::cerr << "[MQTT CALLBACK] JSON parse error:" << e.what() << "\n";
             }
             catch(const json::exception& e){
                 std::cerr << "[MQTT CALLBACK] exception: " << e.what() << "\n";

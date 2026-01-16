@@ -38,7 +38,7 @@ struct MachineState{
     //What the simulator CLAIMS the machine is doing (This is temporary, and will be changed before the trials)
     Sim_state reported_state = Sim_state::IDLE;
 
-    //Oprional contextual IDs (numeric, last known)
+    //Optional contextual IDs (numeric, last known)
     // IMP
     // - These are NOT invariants
     // - They may be absent (null in payload)
@@ -72,7 +72,7 @@ public:
         const std::string& machine_id,
         uint64_t production_count,
         uint32_t cycle_time_ms,
-        uint64_t timestamp_ms
+        uint64_t timestamp_ms,
         std::optional<uint32_t> product_id,
         std::optional<uint32_t> operation_id,
         std::optional<uint32_t> operator_id,
