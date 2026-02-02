@@ -1,6 +1,7 @@
 #include "mqtt_manager.h"
 #include "telemetry_db.h"
 #include <nlohmann/json.hpp>
+#include <core.h>
 #include <chrono>
 #include <thread>
 #include <optional>
@@ -61,7 +62,7 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
 
                     // Validating topic shape before extracting machine id
                     // <tenant>/edge/<controller>/<machine>/<suffix>
-                    if (parts.size() >5 || parts[1] != "edge") {
+                    if (parts.size() > 5 || parts[1] != "edge") {
                         return; // Not a simulator topic, ignore.
                     }
     
@@ -90,6 +91,7 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
                  std::optional<Sim_state> state;
 
                 if(j.contains("status") && j["status"].is_number_integer()) {
+                    int raw = j["status"].get<int>();
                     switch(raw) {
                         case 0: state = Sim_state::RUNNING;     break;
                         case 1: state = Sim_state::IDLE;        break;
@@ -157,8 +159,9 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
 
 //----------------Constructor/Destructor----------------
 
-MQTTManager::MQTTManager(TelemetryDB* db, IMachineEventSink* sink, const std::string& address, const std::string& client_id)
-    : db_(db),
+MQTTManager::MQTTManager(Core* core, TelemetryDB* db, IMachineEventSink* sink, const std::string& address, const std::string& client_id)
+    : core_(core),
+      db_(db),
       event_sink_(sink),
       address_(address),
       client_id_(client_id),
@@ -166,7 +169,7 @@ MQTTManager::MQTTManager(TelemetryDB* db, IMachineEventSink* sink, const std::st
       connected_(false), 
       running_(false)
 {
-    conn_opts_.set_clean_session(true);
+    conn_opts_.set_clean_session(false);
     // setup_callback will be called in start() and not here, as we want to control the lifecycle
 }
 
@@ -174,7 +177,7 @@ MQTTManager::~MQTTManager(){
     stop();
 }
 
-void MQTTManager::setup_callbacks(){
+void MQTTManager::setup_callbacks(){ 
     callback_ = std::make_unique<Callback>(this);
     client_.set_callback(*callback_);
 }
@@ -187,8 +190,8 @@ void MQTTManager::setup_subscriptions(){
         //clinet_.subscribe("factory/machine/+/telemetry", 1)->wait();      // <- These are for testing with the pre-loaded machines.
         //std::cout << "[MQTT] Subscribed to localtopics for testing \n";
 
-
-        client_.subscribe("+/edge/+/+/+", 1)->wait();                       // This is for the simulator.
+        client_.unsubscribe("PPTPL/edge/+/+/status")->wait();
+        client_.subscribe("PPTPL/edge/+/+/status", 1)->wait();                       // This is for the simulator.
         std::cout << "[MQTT] Subscribed to EDGE simulator topics \n";
     }
     catch(const mqtt::exception& e){

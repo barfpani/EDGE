@@ -21,11 +21,11 @@ bool Core::init() {
     db_ = std::make_unique<TelemetryDB>("telemetry.db", false);          // The second parameter indicates that there will be no preloaded machines, In simulation MODE.
 
     //starting the MQTT
-    mqtt_ = std::make_unique<MQTTManager>(db_.get());
+    mqtt_ = std::make_unique<MQTTManager>(this, db_.get());
     mqtt_ -> start();
 
     //starting HTTP server
-    http_ = std::make_unique<HTTPServer>(this);
+    http_ = std::make_unique<HTTPServer>(db_.get(), mqtt_.get());
     http_-> start(8080);
 
     return true;

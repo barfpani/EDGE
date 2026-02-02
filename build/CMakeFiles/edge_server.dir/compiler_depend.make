@@ -1940,6 +1940,7 @@ CMakeFiles/edge_server.dir/src/http_server.cpp.o: /Users/barfpani/Documents/dev/
   /Library/Developer/CommandLineTools/usr/lib/clang/17/include/stdarg.h \
   /Library/Developer/CommandLineTools/usr/lib/clang/17/include/stddef.h \
   /Library/Developer/CommandLineTools/usr/lib/clang/17/include/stdint.h \
+  /Users/barfpani/Documents/dev/EDGE/include/core.h \
   /Users/barfpani/Documents/dev/EDGE/include/http_server.h \
   /Users/barfpani/Documents/dev/EDGE/include/httplib.h \
   /Users/barfpani/Documents/dev/EDGE/include/mqtt_manager.h \
@@ -3668,6 +3669,7 @@ CMakeFiles/edge_server.dir/src/mqtt_manager.cpp.o: /Users/barfpani/Documents/dev
   /Library/Developer/CommandLineTools/usr/lib/clang/17/include/stdarg.h \
   /Library/Developer/CommandLineTools/usr/lib/clang/17/include/stddef.h \
   /Library/Developer/CommandLineTools/usr/lib/clang/17/include/stdint.h \
+  /Users/barfpani/Documents/dev/EDGE/include/core.h \
   /Users/barfpani/Documents/dev/EDGE/include/mqtt_manager.h \
   /Users/barfpani/Documents/dev/EDGE/include/telemetry_db.h \
   /opt/homebrew/include/MQTTAsync.h \

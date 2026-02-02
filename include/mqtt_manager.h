@@ -1,29 +1,42 @@
 #pragma once
 
+#include <core.h>
 #include "telemetry_db.h"
-#include <iostream>
+
+#include <mqtt/async_client.h>
+
 #include <string>
 #include <thread>
 #include <atomic>
-#include <mqtt/async_client.h>
+#include <memory>
+#include <mutex>
+#include <condition_variable>
+#include <deque>
+#include <optional>
+
 
 //Event sink interface for MQTT callbacks
 
 class IMachineEventSink{
     public:
-        virtual ~IMachineEventSink() = default;
 
         virtual void on_machine_status(
             const std::string machine_id,
             uint64_t production_count,
             uint32_t cycle_time_ms, 
-            uint64_t timestamp_ms
+            uint64_t timestamp_ms,
+            std::optional<uint32_t> product_id,
+            std::optional<uint32_t> operation_id,
+            std::optional<uint32_t> operator_id,
+            std::optional<Sim_state> state
         ) = 0;
+
+        virtual ~IMachineEventSink() = default;
 };
 
 class MQTTManager {
 public:
-     MQTTManager(TelemetryDB* db, IMachineEventSink* sink = nullptr, const std::string& address = "tcp://localhost:1883", const std::string& client_id = "EDGE_SERVER");
+     MQTTManager(Core* core, TelemetryDB* db, IMachineEventSink* sink = nullptr, const std::string& address = "tcp://localhost:1883", const std::string& client_id = "EDGE_SERVER");
 
     ~MQTTManager();
 
@@ -46,18 +59,35 @@ public:
 
 private:
 
-    //internal helpers
+    // Raw mqtt message (Transport only)
+
+    struct RawMqttMessage {
+        std::string payload;
+        std::string topic;
+    };
+
+    // Worker loop (Does all the processing)
+
+    void process_loop();
+
+    //MQTT internal helpers
+
     bool connect_loop();                //reconnect loop will run in background thread
     void setup_callbacks();
     void setup_subscriptions();
 
     // simulator helpers
+
     void handle_status_message(const std::string topic, const std::string payload);
     static bool extract_machine_id(const std::string topic, std::string& out_machine_id);
 
-    //members
-    TelemetryDB* db_ = nullptr;         //not owned
-    IMachineEventSink* event_sink_ = nullptr;       //not owned 
+    //Core wiring (non-owning)
+
+    Core* core_ = nullptr;                          
+    TelemetryDB* db_ = nullptr;                     
+    IMachineEventSink* event_sink_ = nullptr;        
+
+    //MQTT clients
 
     std::string address_;
     std::string client_id_;
@@ -67,7 +97,14 @@ private:
 
     std::atomic<bool> connected_;
     std::atomic<bool> running_;
+
+    //Worker thread + queue
+
     std::unique_ptr<std::thread> worker_thread_;
+
+    std::mutex queue_mtx_;
+    std::conditional_variable queue_cv_;
+    std::deque<RawMqttMessage> queue_;
 
     //callback object (non-static)
     class Callback;
