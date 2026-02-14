@@ -98,12 +98,13 @@ private:
     std::atomic<bool> connected_;
     std::atomic<bool> running_;
 
-    //Worker thread + queue
+    // Worker/reconnect thread + queue
 
-    std::unique_ptr<std::thread> worker_thread_;
+    std::unique_ptr<std::thread> worker_thread_;            // process_loop thread
+    std::unique_ptr<std::thread> reconnect_thread_;         // reconnect_loop thread
 
     std::mutex queue_mtx_;
-    std::conditional_variable queue_cv_;
+    std::condition_variable queue_cv_;
     std::deque<RawMqttMessage> queue_;
 
     //callback object (non-static)

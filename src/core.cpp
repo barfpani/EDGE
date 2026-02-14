@@ -2,7 +2,6 @@
 #include "mqtt_manager.h"
 #include "telemetry_db.h"
 #include "http_server.h"
-
 #include <iostream>
 #include <chrono>
 #include <thread>
@@ -54,8 +53,6 @@ void Core::shutdown() {
 MachineState& Core::get_or_create_machine(
     const std::string& machine_id
 ) {
-    std::lock_guard<std::mutex> lock(machine_mtx_);
-
     auto it = machines_.find(machine_id);
     if(it == machines_.end()){
         auto res = machines_. emplace(

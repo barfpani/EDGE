@@ -1,10 +1,11 @@
 #include "mqtt_manager.h"
 #include "telemetry_db.h"
 #include <nlohmann/json.hpp>
-#include <core.h>
+#include "core.h"
 #include <chrono>
 #include <thread>
 #include <optional>
+#include <atomic>
 
 using json = nlohmann::json;
 
@@ -32,122 +33,19 @@ class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt
             
             if(!msg || !parent_) return;
 
-            try{
+            // NOT PARSING, NOT LOGGING, NOT PROCESSING HERE
+            // Just enqueueing the raw message for the worker thread to process.
 
-                //This is just an temporary step until full migration is completed.
-                const std::string payload = msg->to_string();
-                auto j = json::parse(payload);
-                
-                //Temporary: extracting machine id from payload as well to not break existing server (Legacy support)
-                int id = j.contains("machine_id")
-                 ? j["machine_id"].get<int>()
-                 : j.value("machineId", -1);
+            MQTTManager::RawMqttMessage raw;
+            raw.topic = msg->get_topic();
+            raw.payload = msg->to_string();
 
-
-                // Here the extracting of machine id from topic is done.
-                const std::string topic = msg->get_topic();
- 
-                std::cout << "[MQTT] Message arrived from topic: " << topic << "\n";
-
-                // Extracting machine id from topic (<tenant>/edge/<controller>/<machine>/<suffix>)
-                std::string machine_id;
-                {
-                    std::stringstream ss(topic);
-                    std::string part;
-                    std::vector<std::string> parts;
-                
-                    while (std::getline(ss, part, '/')) {
-                        parts.push_back(part);
-                    }
-
-                    // Validating topic shape before extracting machine id
-                    // <tenant>/edge/<controller>/<machine>/<suffix>
-                    if (parts.size() > 5 || parts[1] != "edge") {
-                        return; // Not a simulator topic, ignore.
-                    }
-    
-                    machine_id = parts[3];
-                }    
-                std::cout << "[MQTT] Telemetry received from machine: " << machine_id << "\n";
-                    
-                // Here the optional attributes are extracted if present.
-                std::optional<uint32_t> product_id;
-                std::optional<uint32_t> operation_id;
-                std::optional<uint32_t> operator_id;
-
-                if(j.contains("product_id") && !j["product_id"].is_null()){
-                    product_id = j["product_id"].get<uint32_t>();
-                }
-
-                if(j.contains("operation_id") && !j["operation_id"].is_null()){
-                    operation_id = j["operation_id"].get<uint32_t>();
-                }
-
-                if(j.contains("operator_id") && !j["operator_id"].is_null()){
-                    operator_id = j["operator_id"].get<uint32_t>();
-                }
-
-                //Extracting simulator state if present
-                 std::optional<Sim_state> state;
-
-                if(j.contains("status") && j["status"].is_number_integer()) {
-                    int raw = j["status"].get<int>();
-                    switch(raw) {
-                        case 0: state = Sim_state::RUNNING;     break;
-                        case 1: state = Sim_state::IDLE;        break;
-                        case 2: state = Sim_state::BREAKDOWN;   break;
-                        case 3: state = Sim_state::SUSPEND;     break;
-                        default:
-                            std::cerr << "[MQTT] Unknown status value: " << static_cast<int>(raw) << "\n";
-                            break;
-                    }
-                }
-
-                // Telemetry fields (Safe defaults)
-
-                uint64_t production_count = j.value("production_count", static_cast<uint64_t>(0));
-
-                uint32_t cycle_time_ms = j.value("cycle_time_ms", static_cast<uint32_t>(0));
-
-                uint64_t timestamp_ms = j.value("timestamp_ms",static_cast<uint64_t>(
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::system_clock::now().time_since_epoch()).count()));
-
-            
-                // Forwarding to Core (authororitative state manager)
-                parent_->core_->on_machine_status(
-                    machine_id,
-                    production_count,
-                    cycle_time_ms,
-                    timestamp_ms,
-                    product_id,
-                    operation_id,
-                    operator_id,
-                    state
-                );
-
-                // Legacy DB Path (Refactored and simplified)
-                if(parent_-> db_ && id >= 0){
-                    parent_-> db_-> update_realtime(
-                        id,
-                        j.value("temperature", 0.0),
-                        j.value("load", 0.0),
-                        j.value("rpm", 0.0),
-                        j.value("status", "Idle")
-                    );
-
-                    if(j.contains("event")){
-                        parent_->db_-> log_event(
-                            id,
-                            j["event"].get<std::string>(),
-                            j.value("reason", std::string(""))
-                        );
-                    }
-                }
+            {
+                std::lock_guard<std::mutex> lock(parent_->queue_mtx_);
+                parent_->queue_.emplace_back(std::move(raw));
             }
-            catch(const json::exception& e){
-                std::cerr << "[MQTT CALLBACK] exception: " << e.what() << "\n";
-            }
+
+            parent_->queue_cv_.notify_one();
         }
         void delivery_complete(mqtt::delivery_token_ptr) override{
             // no operation
@@ -174,8 +72,11 @@ MQTTManager::MQTTManager(Core* core, TelemetryDB* db, IMachineEventSink* sink, c
 }
 
 MQTTManager::~MQTTManager(){
+    std::cerr << "[MQTT] Destructor called\n";
     stop();
 }
+
+//---------------- MQTT Lifecycle ----------------
 
 void MQTTManager::setup_callbacks(){ 
     callback_ = std::make_unique<Callback>(this);
@@ -183,14 +84,13 @@ void MQTTManager::setup_callbacks(){
 }
 
 void MQTTManager::setup_subscriptions(){
-
+    
     try{
 
         //client_.subscribe("factory/machine/+/status", 1)->wait();         
         //clinet_.subscribe("factory/machine/+/telemetry", 1)->wait();      // <- These are for testing with the pre-loaded machines.
         //std::cout << "[MQTT] Subscribed to localtopics for testing \n";
 
-        client_.unsubscribe("PPTPL/edge/+/+/status")->wait();
         client_.subscribe("PPTPL/edge/+/+/status", 1)->wait();                       // This is for the simulator.
         std::cout << "[MQTT] Subscribed to EDGE simulator topics \n";
     }
@@ -206,7 +106,7 @@ bool MQTTManager::connect(){
         connected_ = true;
         std::cout << "[MQTT] Connected successfully\n";
 
-        setup_subscriptions(); // This will subscribe to the topics on initial connection.
+        setup_subscriptions();      // This will subscribe to the topics on initial connection.
 
         return true;
     }
@@ -246,16 +146,156 @@ bool MQTTManager::connect_loop(){
     running_ = false;
     return false;
 }
+
+// --------The main working loop--------
+
+void MQTTManager::process_loop(){
+    while(running_){
+        RawMqttMessage msg;
+
+        // wait for work
+        {
+            std::unique_lock<std::mutex> lock(queue_mtx_);
+            queue_cv_.wait(lock, [&]() {
+                return !queue_.empty() || !running_;
+            });
+
+            if(!running_) {
+                std::cerr << "[WORKER] breaking loop, running_ = false\n";
+                break;
+            }
+
+            msg = std::move(queue_.front());
+            queue_.pop_front();
+        }
+
+        // Old message arrived work, with new string based "machine_id" and the legacy ones.
+
+        try{
+            const std:: string topic = msg.topic;
+            const std:: string payload = msg.payload;
+
+            auto j = json::parse(payload);
+
+            // Legacy payload ID (temporary)
+            int id = j.contains("machine_id")
+            ? j["machine_id"].get<int>()
+            : j.value("machineId", -1);
+
+            // Extracting machine_id from the topic
+            std::string machine_id;
+            {
+                std::stringstream ss(topic);
+                std::string part;
+                std::vector<std::string> parts;
+                
+                while(std::getline(ss, part, '/')) {
+                    parts.push_back(part);
+                }
+
+                if (parts.size() < 5 || parts[1] != "edge"){
+                    std::cerr << "[MQTT] Invalid topic: " << topic << "\n";
+                    continue; // ignoring invalid topic
+                }
+                machine_id = parts[3];
+
+                std::cout << "[MQTT] Message from: " << machine_id << " Topic: " << topic << "\n";
+            }
+
+            // Optional based IDs
+            std::optional<uint32_t> product_id;
+            std::optional<uint32_t> operation_id;
+            std::optional<uint32_t> operator_id;
+
+            if(j.contains("product_id") && !j["product_id"].is_null())
+                product_id = j["product_id"].get<uint32_t>();
+            
+            if(j.contains("operation_id") && !j["operation_id"].is_null())
+                operation_id = j["operation_id"].get<uint32_t>();
+
+            if(j.contains("operator_id") && !j["operator_id"].is_null())
+                operator_id = j["operator_id"].get<uint32_t>();
+
+
+            // (Simulator ENUM based) machine state extraction   
+            std::optional<Sim_state> state;
+            if(j.contains("status") && j["status"].is_number_integer()){
+                uint8_t raw = j["status"].get<uint8_t>();
+                switch(raw){
+                    case 0: state = Sim_state::RUNNING;     break;
+                    case 1: state = Sim_state::IDLE;        break;
+                    case 2: state = Sim_state::BREAKDOWN;   break;
+                    case 3: state = Sim_state::SUSPEND;     break;
+                    default: break;
+                }
+            }
+            
+            uint64_t production_count = 
+                j.value("production_count", uint64_t(0));
+            uint64_t cycle_time_ms = 
+                j.value("last_cycle_time_ms", uint64_t(0));
+            uint64_t timestamp_ms = 
+                j.value("last_update_ts_ms", 
+                uint64_t(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::system_clock::now().time_since_epoch()
+                    ).count()
+                )
+            );
+
+            // CORE (Authoritative)
+            if(core_) {
+                core_->on_machine_status(
+                    machine_id,
+                    production_count,
+                    cycle_time_ms,
+                    timestamp_ms,
+                    product_id,                             //These are grey bcz they are optional IDs
+                    operation_id,
+                    operator_id,
+                    state
+                );
+            }
+
+            // Legacy DB path (temporary)
+            if(db_ && id >= 0){
+                db_->update_realtime(
+                    id,
+                    j.value("temperature", 0.0),
+                    j.value("load", 0.0),
+                    j.value("rpm", 0.0),
+                    j.value("status", std::string("idle"))
+                );
+
+                if(j.contains("event")) {
+                    db_->log_event(
+                        id,
+                        j["event"].get<std::string>(),
+                        j.value("reason", std::string(""))
+                    );
+                }
+            }
+        }
+        catch(const std::exception& e){
+            std::cerr << "[MQTT] JSON error: " << e.what() << "\n";
+        }
+    }
+}
+
 void MQTTManager::start(){
     if(running_) return;
 
     setup_callbacks();          // Setup callback is used first so that we can handle retained messages on initial connection
     connect();                  // Initial connect
 
+
     running_ = true;
 
-    //this will start background connect loop
-    worker_thread_ = std::make_unique<std::thread>([this](){
+    // The main process loop which'll process incoming messages inside the message queue.
+    worker_thread_ = std::make_unique<std::thread>(&MQTTManager::process_loop, this);
+
+    // this will start background connect loop
+    reconnect_thread_ = std::make_unique<std::thread>([this](){
         while(running_){
             if(!connected_){
                 connect_loop();
@@ -267,9 +307,16 @@ void MQTTManager::start(){
 
 void MQTTManager::stop(){
     running_ = false;
+
+    queue_cv_.notify_all();     // This will unblock the "worker_thread" and the "reconnect_thread" if waiting.
+
     if(worker_thread_ && worker_thread_ -> joinable()){
         worker_thread_->join();
     }
+    if(reconnect_thread_ && reconnect_thread_->joinable()){
+        reconnect_thread_->join();
+    }
+
     disconnect();
 }
 
