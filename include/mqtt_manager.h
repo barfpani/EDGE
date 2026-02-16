@@ -79,7 +79,7 @@ private:
     // simulator helpers
 
     void handle_status_message(const std::string topic, const std::string payload);
-    static bool extract_machine_id(const std::string topic, std::string& out_machine_id);
+    static bool extract_machine_id(const std::string& topic, int& out_machine_id);
 
     //Core wiring (non-owning)
 
