@@ -149,7 +149,8 @@ bool MQTTManager::connect_loop(){
     return false;
 }
 
-bool MQTTManager::extract_machine_id(const std::string& topic, int& out_machine_id){
+bool MQTTManager::extract_machine_id(const std::string& topic, std::string& out_machine_id){
+    
     std::stringstream ss(topic);
     std::string part;
     std::vector<std::string> parts;
@@ -162,18 +163,8 @@ bool MQTTManager::extract_machine_id(const std::string& topic, int& out_machine_
         return false;
     }
 
-    try{
-        size_t consumed = 0;
-        int machine_id = std::stoi(parts[3], &consumed);
-        if(consumed != parts[3].size()){
-            return false;
-        }
-        out_machine_id = machine_id;
-        return true;
-    }
-    catch(const std::exception&){
-        return false;
-    }
+    out_machine_id = parts[3];
+    return true;
 }
 
 // --------The main working loop--------
@@ -212,12 +203,12 @@ void MQTTManager::process_loop(){
             : j.value("machineId", -1);
 
             // Extracting machine_id from the topic
-            int machine_id = -1;
+            std::string machine_id;
             if(!extract_machine_id(topic, machine_id)){
                 std::cerr << "[MQTT] Invalid topic: " << topic << "\n";
                 continue; // ignoring invalid topic
             }
-            std::cout << "[MQTT] Message from: " << machine_id << " Topic: " << topic << "\n";
+            std::cout << "[MQTT] Message from: " << machine_id << " Payload: " << payload << "\n";
 
             // Optional based IDs
             std::optional<uint32_t> product_id;
@@ -263,7 +254,7 @@ void MQTTManager::process_loop(){
             // CORE (Authoritative)
             if(core_) {
                 core_->on_machine_status(
-                    std::to_string(machine_id),
+                    machine_id,
                     production_count,
                     cycle_time_ms,
                     timestamp_ms,
