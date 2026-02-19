@@ -8,6 +8,10 @@ static long now_epoch() {
     return static_cast<long>(duration_cast<seconds>(system_clock::now().time_since_epoch()).count());
 }
 
+static uint64_t now_epoch_ms() {
+    return static_cast<uint64_t>(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
+}
+
 TelemetryDB::TelemetryDB(const std::string& db_path, bool preload) {
     if (sqlite3_open(db_path.c_str(), &db_) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] Failed to open DB: " << sqlite3_errmsg(db_) << "\n";
@@ -40,6 +44,57 @@ void TelemetryDB::init_schema() {
     if (!db_) return;
     const char* sql = R"sql(
         PRAGMA journal_mode = WAL;
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE IF NOT EXISTS controller_st (
+            id TEXT PRIMARY KEY,
+            name TEXT,
+            serial TEXT NOT NULL,
+            created_ts_ms INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS customer_st (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            created_ts_ms INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS machine_st (
+            id TEXT PRIMARY KEY,
+            controller_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            FOREIGN KEY(controller_id) REFERENCES controller_st(id)
+        );
+        CREATE TABLE IF NOT EXISTS operator_st (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            created_ts_ms INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS product_st (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            customer_id TEXT,
+            created_ts_ms INTEGER NOT NULL,
+            FOREIGN KEY(customer_id) REFERENCES customer_st(id)
+        );
+        CREATE TABLE IF NOT EXISTS operation_st (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS product_operation_st (
+            product_id INTEGER NOT NULL,
+            operation_id INTEGER NOT NULL,
+            PRIMARY KEY(product_id, operation_id),
+            FOREIGN KEY(product_id) REFERENCES product_st(id),
+            FOREIGN KEY(operation_id) REFERENCES operation_st(id)
+        );
+        CREATE TABLE IF NOT EXISTS suspension_st (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            machine_id TEXT NOT NULL,
+            reason TEXT,
+            start_hhmm INTEGER NOT NULL,
+            end_hhmm INTEGER,
+            FOREIGN KEY(machine_id) REFERENCES machine_st(id)
+        );
+
+        -- Legacy tables retained for existing prepared statements/logging flow.
         CREATE TABLE IF NOT EXISTS machines (
             id INTEGER PRIMARY KEY,
             name TEXT,
@@ -127,12 +182,15 @@ void TelemetryDB::update_realtime(int id, double temperature, double load, doubl
         }
         
         // Creates or updates entry
-        MachineRT &m = realtime_cache_[id]; 
-        m.temperature = temperature;
-        m.load = load;
-        m.rpm = rpm;
-        m.status = status;  
-        m.last_update = now_epoch();
+        MachineRT &m = realtime_cache_[id];
+        m.machine_id = std::to_string(id);
+        // Temporary compatibility mapping from legacy status string to Sim_state integer.
+        if (status == "Running") m.status = 0;
+        else if (status == "Idle") m.status = 1;
+        else if (status == "Breakdown") m.status = 2;
+        else if (status == "Suspended") m.status = 3;
+        m.last_cycle_time_ms = static_cast<uint32_t>(rpm);
+        m.last_update_ts_ms = now_epoch_ms();
     }
     
     // Logging outside the mutex (IMP)
@@ -170,12 +228,14 @@ std::vector<json> TelemetryDB::get_all_machines() {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     for (const auto &kv : realtime_cache_) {
         json m;
-        m["id"] = kv.first;
-        m["temperature"] = kv.second.temperature;
-        m["load"] = kv.second.load;
-        m["rpm"] = kv.second.rpm;
+        m["machine_id"] = kv.second.machine_id;
         m["status"] = kv.second.status;
-        m["last_update"] = kv.second.last_update;
+        m["production_count"] = kv.second.production_count;
+        m["last_cycle_time_ms"] = kv.second.last_cycle_time_ms;
+        m["last_update_ts_ms"] = kv.second.last_update_ts_ms;
+        m["product_id"] = kv.second.product_id.has_value() ? json(*kv.second.product_id) : json(nullptr);
+        m["operation_id"] = kv.second.operation_id.has_value() ? json(*kv.second.operation_id) : json(nullptr);
+        m["operator_id"] = kv.second.operator_id.has_value() ? json(*kv.second.operator_id) : json(nullptr);
         out.push_back(m);
     }
     return out;
@@ -190,12 +250,14 @@ json TelemetryDB::get_machine_by_id(int id) {
         return res;
     }
     json j;
-    j["id"] = id;
-    j["temperature"] = m.temperature;
-    j["load"] = m.load;
-    j["rpm"] = m.rpm;
+    j["machine_id"] = m.machine_id;
     j["status"] = m.status;
-    j["last_update"] = m.last_update;
+    j["production_count"] = m.production_count;
+    j["last_cycle_time_ms"] = m.last_cycle_time_ms;
+    j["last_update_ts_ms"] = m.last_update_ts_ms;
+    j["product_id"] = m.product_id.has_value() ? json(*m.product_id) : json(nullptr);
+    j["operation_id"] = m.operation_id.has_value() ? json(*m.operation_id) : json(nullptr);
+    j["operator_id"] = m.operator_id.has_value() ? json(*m.operator_id) : json(nullptr);
     return j;
 }
 
@@ -205,10 +267,10 @@ json TelemetryDB::get_stats() {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     for (const auto &kv : realtime_cache_) {
         total++;
-        std::string s = kv.second.status;
-        if (s == "Running") running++;
-        else if (s == "Suspended") suspended++;
-        else if (s == "Idle") idle++;
+        int s = kv.second.status;
+        if (s == 0) running++;
+        else if (s == 3) suspended++;
+        else if (s == 1) idle++;
     }
     j["total_machines"] = total;
     j["running"] = running;

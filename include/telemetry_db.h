@@ -11,11 +11,15 @@
 using json = nlohmann::json;
 
 struct MachineRT {
-    double temperature = 0.0;
-    double load = 0.0;
-    double rpm = 0.0;
-    std::string status = "Idle";
-    long last_update = 0; // epoch seconds
+    // Mirrors machine_vt constraints
+    std::string machine_id;                     // TEXT PRIMARY KEY
+    int status = 1;                             // INTEGER NOT NULL (Sim_state), default IDLE
+    uint64_t production_count = 0;              // INTEGER NOT NULL
+    uint32_t last_cycle_time_ms = 0;            // INTEGER NOT NULL
+    uint64_t last_update_ts_ms = 0;             // INTEGER NOT NULL
+    std::optional<int> product_id;              // INTEGER NULL
+    std::optional<int> operation_id;            // INTEGER NULL
+    std::optional<int> operator_id;             // INTEGER NULL
 };
 
 class TelemetryDB {
