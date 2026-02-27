@@ -83,10 +83,10 @@ private:
 
     //Core wiring (non-owning)
 
-    Core* core_ = nullptr;                          
-    TelemetryDB* db_ = nullptr;                     
-    IMachineEventSink* event_sink_ = nullptr;        
-
+    Core* core_ = nullptr;                          // not owned, used for authoritative state updates and event sinking
+    TelemetryDB* db_ = nullptr;                     // not owned, used for optional direct DB updates (legacy, non-authoritative, will be removed in future)
+    IMachineEventSink* event_sink_ = nullptr;       // not owned, optional generic event sink for MQTT events (e.g. for testing or future extensions)
+    
     //MQTT clients
 
     std::string address_;
