@@ -12,7 +12,7 @@ static uint64_t now_epoch_ms() {
     return static_cast<uint64_t>(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
 }
 
-TelemetryDB::TelemetryDB(const std::string& db_path, bool preload) {
+TelemetryDB::TelemetryDB(const std::string& db_path) {
     if (sqlite3_open(db_path.c_str(), &db_) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] Failed to open DB: " << sqlite3_errmsg(db_) << "\n";
         db_ = nullptr;
@@ -261,12 +261,12 @@ json TelemetryDB::get_machine_by_id(int id) {
     return j;
 }
 
-json TelemetryDB::get_stats() {
-    json j;
-    int total = 0, running = 0, suspended = 0, idle = 0;
-    std::lock_guard<std::mutex> lk(cache_mtx_);
-    for (const auto &kv : realtime_cache_) {
-        total++;
+/*json TelemetryDB::get_stats() {
+json j;
+int total = 0, running = 0, suspended = 0, idle = 0;
+std::lock_guard<std::mutex> lk(cache_mtx_);
+for (const auto &kv : realtime_cache_) {
+    total++;
         int s = kv.second.status;
         if (s == 0) running++;
         else if (s == 3) suspended++;
@@ -277,42 +277,14 @@ json TelemetryDB::get_stats() {
     j["idle"] = idle;
     j["suspended"] = suspended;
     return j;
-}
+}*/
 
 void TelemetryDB::insert_machine_status(const std::string& machine_id, uint64_t production_count, uint32_t cycle_time_ms, uint64_t timestamp_ms){
     // TEMPORARY STUB
-    // Purpose: allow core to operate with strig based identity.
+    // Purpose: allow core to operate with string based identity.
     // Real peristence will be done after the completion of migration.
 }
 
-// ----------------Preloaded Metadata for Testing / Dev mode ----------------
-void TelemetryDB::preload_machines(){
-    //creating 5 fake machines for testing.
-    for (int id = 1; id <= 5; id++){
-        
-        //Realtime cache
-        update_realtime(id, 25.0 + id, 50, 1000 + id*100, "Running");
-
-        // Sqlite metadata
-        if(db_){
-            std::lock_guard<std::mutex> lk(db_mtx_);
-            if(stmt_insert_machine_meta_){
-                sqlite3_reset(stmt_insert_machine_meta_);
-                sqlite3_bind_int(stmt_insert_machine_meta_, 1, id);
-
-                std::string name = "Machine " + std::to_string(id);
-                sqlite3_bind_text(stmt_insert_machine_meta_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
-
-                sqlite3_bind_text(stmt_insert_machine_meta_, 3, "test_loader", -1, SQLITE_TRANSIENT);
-                sqlite3_bind_int(stmt_insert_machine_meta_, 4, now_epoch());
-
-                sqlite3_step(stmt_insert_machine_meta_);
-                sqlite3_reset(stmt_insert_machine_meta_);
-            }
-        }
-    }
-    std::cout << "[TelemetryDB] Preloaded 5 test machines.\n";
-}
 
 // ---------------- HISTORICAL LOGGING ----------------
 void TelemetryDB::log_event(int machine_id, const std::string& event_type, const std::string& reason, int operator_id) {
