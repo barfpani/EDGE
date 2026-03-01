@@ -57,9 +57,9 @@ private:
     
 
     // prepared statements
-    
+
     sqlite3_stmt* stmt_insert_controller_ = nullptr;
-    sqlite3_stmt* stmt_insert_mahcine_ = nullptr;
+    sqlite3_stmt* stmt_insert_machine_ = nullptr;
     sqlite3_stmt* stmt_insert_operator_ = nullptr;
     sqlite3_stmt* stmt_insert_product_ = nullptr;
     sqlite3_stmt* stmt_insert_operation_ = nullptr;

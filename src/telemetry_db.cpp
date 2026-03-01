@@ -18,15 +18,10 @@ TelemetryDB::TelemetryDB(const std::string& db_path) {
         db_ = nullptr;
         return;
     }
-    sqlite3_busy_timeout(db_, 3000); // This will avoid the database getting locked.
 
+    sqlite3_busy_timeout(db_, 3000); // This will avoid the database getting locked.
     init_schema();
     prepare_statements();
-
-    // This will be used when we want to initiate in dev mode.
-    if(preload){
-        preload_machines();
-    }
 
     std::cout << "[TelemetryDB] DB opened: " << db_path << "\n";
 }
@@ -94,28 +89,6 @@ void TelemetryDB::init_schema() {
             FOREIGN KEY(machine_id) REFERENCES machine_st(id)
         );
 
-        -- Legacy tables retained for existing prepared statements/logging flow.
-        CREATE TABLE IF NOT EXISTS machines (
-            id INTEGER PRIMARY KEY,
-            name TEXT,
-            type TEXT,
-            installed_on INTEGER
-        );
-        CREATE TABLE IF NOT EXISTS machine_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            machine_id INTEGER,
-            event_type TEXT,
-            reason TEXT,
-            timestamp INTEGER,
-            operator_id INTEGER
-        );
-        CREATE TABLE IF NOT EXISTS commands (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            machine_id INTEGER,
-            action TEXT,
-            payload TEXT,
-            timestamp INTEGER
-        );
     )sql";
 
     char* err = nullptr;
@@ -157,6 +130,44 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
+    // New statements for static data (controllers, machines, operators, products, operations, link_product_operation)
+
+    const char* insert_controller_sql = "INSERT INTO controller_st (id, name, serial, created_ts_ms) VALUES (?, ?, ?, ?);";
+    if(sqlite3_prepare_v2(db_, insert_controller_sql, -1, &stmt_insert_controller_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare insert_controller failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* insert_machine_sql = "INSERT INTO machine_st (id, controller_id, name) VALUES (?, ?, ?);";
+    if(sqlite3_prepare_v2(db_, insert_machine_sql, -1, &stmt_insert_machine_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare insert_machine failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* insert_operator_sql = "INSERT INTO operator_st (id, name, created_ts_ms) VALUES (?, ?, ?);";
+    if(sqlite3_prepare_v2(db_, insert_operator_sql, -1, &stmt_insert_operator_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare insert_operator failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* insert_product_sql = "INSERT INTO product_st (id, name, customer_id, created_ts_ms) VALUES (?, ?, ?, ?);";
+    if(sqlite3_prepare_v2(db_, insert_product_sql, -1, &stmt_insert_product_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare insert_product failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* insert_operation_sql = "INSERT INTO operation_st (id, name) VALUES (?, ?);";
+    if(sqlite3_prepare_v2(db_, insert_operation_sql, -1, &stmt_insert_operation_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare insert_operation failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* link_product_operation_sql = "INSERT INTO product_operation_st (product_id, operation_id) VALUES (?, ?);";
+    if(sqlite3_prepare_v2(db_, link_product_operation_sql, -1, &stmt_link_product_operation_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare link_product_operation failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+    
     return true;
 }
 
@@ -166,125 +177,13 @@ void TelemetryDB::finalize_statements() {
     if (stmt_insert_command_) { sqlite3_finalize(stmt_insert_command_); stmt_insert_command_ = nullptr; }
     if (stmt_select_machine_meta_) { sqlite3_finalize(stmt_select_machine_meta_); stmt_select_machine_meta_ = nullptr; }
     if (stmt_insert_machine_meta_) { sqlite3_finalize(stmt_insert_machine_meta_); stmt_insert_machine_meta_ = nullptr; }
+    if (stmt_insert_controller_) { sqlite3_finalize(stmt_insert_controller_); stmt_insert_controller_ = nullptr; }
+    if (stmt_insert_machine_) { sqlite3_finalize(stmt_insert_machine_); stmt_insert_machine_ = nullptr; }
+    if (stmt_insert_operator_) { sqlite3_finalize(stmt_insert_operator_); stmt_insert_operator_ = nullptr; }
+    if (stmt_insert_product_) { sqlite3_finalize(stmt_insert_product_); stmt_insert_product_ = nullptr; }
+    if (stmt_insert_operation_) { sqlite3_finalize(stmt_insert_operation_); stmt_insert_operation_ = nullptr; }
+    if (stmt_link_product_operation_) { sqlite3_finalize(stmt_link_product_operation_); stmt_link_product_operation_ = nullptr; }
 }
-
-// ---------------- REALTIME CACHE API ----------------
-void TelemetryDB::update_realtime(int id, double temperature, double load, double rpm, const std::string& status) {
-    // 1. This will updates the cache only
-
-    bool is_new = false;
-    {
-        std::lock_guard<std::mutex> lk(cache_mtx_);
-
-        //Checks if machine already exists or not.
-        if(realtime_cache_.find(id) == realtime_cache_.end()){ 
-            is_new = true;
-        }
-        
-        // Creates or updates entry
-        MachineRT &m = realtime_cache_[id];
-        m.machine_id = std::to_string(id);
-        // Temporary compatibility mapping from legacy status string to Sim_state integer.
-        if (status == "Running") m.status = 0;
-        else if (status == "Idle") m.status = 1;
-        else if (status == "Breakdown") m.status = 2;
-        else if (status == "Suspended") m.status = 3;
-        m.last_cycle_time_ms = static_cast<uint32_t>(rpm);
-        m.last_update_ts_ms = now_epoch_ms();
-    }
-    
-    // Logging outside the mutex (IMP)
-    if(is_new){
-        std::cout << "[TelemetryDB] New machine discovered: " << id << "\n";
-    }
-
-
-    // 2. Inserting metadata seperatly to prevent deadlocks.
-    if (db_) {
-        std::lock_guard<std::mutex> db_lk(db_mtx_);
-        sqlite3_reset(stmt_insert_machine_meta_);
-        sqlite3_reset(stmt_insert_machine_meta_);
-        sqlite3_bind_int(stmt_insert_machine_meta_, 1, id);
-        std::string name = "Machine " + std::to_string(id);
-        sqlite3_bind_text(stmt_insert_machine_meta_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt_insert_machine_meta_, 3, "simulated", -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int(stmt_insert_machine_meta_, 4, now_epoch());
-        sqlite3_step(stmt_insert_machine_meta_);
-        sqlite3_reset(stmt_insert_machine_meta_);
-        
-    }
-}
-
-bool TelemetryDB::get_realtime(int id, MachineRT& out) {
-    std::lock_guard<std::mutex> lk(cache_mtx_);
-    auto it = realtime_cache_.find(id);
-    if (it == realtime_cache_.end()) return false;
-    out = it->second;
-    return true;
-}
-
-std::vector<json> TelemetryDB::get_all_machines() {
-    std::vector<json> out;
-    std::lock_guard<std::mutex> lk(cache_mtx_);
-    for (const auto &kv : realtime_cache_) {
-        json m;
-        m["machine_id"] = kv.second.machine_id;
-        m["status"] = kv.second.status;
-        m["production_count"] = kv.second.production_count;
-        m["last_cycle_time_ms"] = kv.second.last_cycle_time_ms;
-        m["last_update_ts_ms"] = kv.second.last_update_ts_ms;
-        m["product_id"] = kv.second.product_id.has_value() ? json(*kv.second.product_id) : json(nullptr);
-        m["operation_id"] = kv.second.operation_id.has_value() ? json(*kv.second.operation_id) : json(nullptr);
-        m["operator_id"] = kv.second.operator_id.has_value() ? json(*kv.second.operator_id) : json(nullptr);
-        out.push_back(m);
-    }
-    return out;
-}
-
-json TelemetryDB::get_machine_by_id(int id) {
-    MachineRT m;
-    if (!get_realtime(id, m)) {
-        // If not found in cache, try to read metadata from DB to return minimal info
-        json res;
-        res["error"] = "machine not found";
-        return res;
-    }
-    json j;
-    j["machine_id"] = m.machine_id;
-    j["status"] = m.status;
-    j["production_count"] = m.production_count;
-    j["last_cycle_time_ms"] = m.last_cycle_time_ms;
-    j["last_update_ts_ms"] = m.last_update_ts_ms;
-    j["product_id"] = m.product_id.has_value() ? json(*m.product_id) : json(nullptr);
-    j["operation_id"] = m.operation_id.has_value() ? json(*m.operation_id) : json(nullptr);
-    j["operator_id"] = m.operator_id.has_value() ? json(*m.operator_id) : json(nullptr);
-    return j;
-}
-
-/*json TelemetryDB::get_stats() {
-json j;
-int total = 0, running = 0, suspended = 0, idle = 0;
-std::lock_guard<std::mutex> lk(cache_mtx_);
-for (const auto &kv : realtime_cache_) {
-    total++;
-        int s = kv.second.status;
-        if (s == 0) running++;
-        else if (s == 3) suspended++;
-        else if (s == 1) idle++;
-    }
-    j["total_machines"] = total;
-    j["running"] = running;
-    j["idle"] = idle;
-    j["suspended"] = suspended;
-    return j;
-}*/
-
-void TelemetryDB::insert_machine_status(const std::string& machine_id, uint64_t production_count, uint32_t cycle_time_ms, uint64_t timestamp_ms){
-    // TEMPORARY STUB
-    // Purpose: allow core to operate with string based identity.
-    // Real peristence will be done after the completion of migration.
-}
-
 
 // ---------------- HISTORICAL LOGGING ----------------
 void TelemetryDB::log_event(int machine_id, const std::string& event_type, const std::string& reason, int operator_id) {
