@@ -88,7 +88,6 @@ void TelemetryDB::init_schema() {
             end_hhmm INTEGER,
             FOREIGN KEY(machine_id) REFERENCES machine_st(id)
         );
-
     )sql";
 
     char* err = nullptr;
@@ -118,19 +117,8 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
-    const char* select_machine_meta_sql = "SELECT id, name FROM machines WHERE id = ?;";
-    if (sqlite3_prepare_v2(db_, select_machine_meta_sql, -1, &stmt_select_machine_meta_, nullptr) != SQLITE_OK) {
-        std::cerr << "[TelemetryDB] prepare select_machine_meta failed: " << sqlite3_errmsg(db_) << "\n";
-        return false;
-    }
 
-    const char* insert_machine_meta_sql = "INSERT OR IGNORE INTO machines (id, name, type, installed_on) VALUES (?, ?, ?, ?);";
-    if (sqlite3_prepare_v2(db_, insert_machine_meta_sql, -1, &stmt_insert_machine_meta_, nullptr) != SQLITE_OK) {
-        std::cerr << "[TelemetryDB] prepare insert_machine_meta failed: " << sqlite3_errmsg(db_) << "\n";
-        return false;
-    }
-
-    // New statements for static data (controllers, machines, operators, products, operations, link_product_operation)
+    // New statements for static data (controllers, machines, operators, products, operations, link_product_operation and suspension)
 
     const char* insert_controller_sql = "INSERT INTO controller_st (id, name, serial, created_ts_ms) VALUES (?, ?, ?, ?);";
     if(sqlite3_prepare_v2(db_, insert_controller_sql, -1, &stmt_insert_controller_, nullptr) != SQLITE_OK) {
@@ -168,6 +156,12 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
     
+    const char* insert_suspension_sql = "INSERT INTO suspension_st (machine_id, reason, start_hhmm, end_hhmm) VALUES (?, ?, ?, ?);";
+    if(sqlite3_prepare_v2(db_, insert_suspension_sql, -1, &stmt_insert_suspension_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare insert_suspension failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    } 
+    
     return true;
 }
 
@@ -175,37 +169,60 @@ void TelemetryDB::finalize_statements() {
     std::lock_guard<std::mutex> lk(db_mtx_);
     if (stmt_insert_event_) { sqlite3_finalize(stmt_insert_event_); stmt_insert_event_ = nullptr; }
     if (stmt_insert_command_) { sqlite3_finalize(stmt_insert_command_); stmt_insert_command_ = nullptr; }
-    if (stmt_select_machine_meta_) { sqlite3_finalize(stmt_select_machine_meta_); stmt_select_machine_meta_ = nullptr; }
-    if (stmt_insert_machine_meta_) { sqlite3_finalize(stmt_insert_machine_meta_); stmt_insert_machine_meta_ = nullptr; }
     if (stmt_insert_controller_) { sqlite3_finalize(stmt_insert_controller_); stmt_insert_controller_ = nullptr; }
     if (stmt_insert_machine_) { sqlite3_finalize(stmt_insert_machine_); stmt_insert_machine_ = nullptr; }
     if (stmt_insert_operator_) { sqlite3_finalize(stmt_insert_operator_); stmt_insert_operator_ = nullptr; }
     if (stmt_insert_product_) { sqlite3_finalize(stmt_insert_product_); stmt_insert_product_ = nullptr; }
     if (stmt_insert_operation_) { sqlite3_finalize(stmt_insert_operation_); stmt_insert_operation_ = nullptr; }
     if (stmt_link_product_operation_) { sqlite3_finalize(stmt_link_product_operation_); stmt_link_product_operation_ = nullptr; }
+    if (stmt_insert_suspension_) { sqlite3_finalize(stmt_insert_suspension_); stmt_insert_suspension_ = nullptr; }
 }
 
 // ---------------- HISTORICAL LOGGING ----------------
-void TelemetryDB::log_event(int machine_id, const std::string& event_type, const std::string& reason, int operator_id) {
+void TelemetryDB::log_suspension(const std::string& machine_id, const std::string& reason, uint64_t start_hhmm, std::optional<uint64_t> end_hhmm){
+    if(!db_ || !stmt_insert_suspension_) return;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+    sqlite3_reset(stmt_insert_suspension_);
+    sqlite3_bind_text(stmt_insert_suspension_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt_insert_suspension_, 2, reason.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt_insert_suspension_, 3, start_hhmm);
+
+    if(end_hhmm.has_value()){
+        sqlite3_bind_int64(stmt_insert_suspension_, 4, end_hhmm.value());
+    }
+    else{
+        sqlite3_bind_null(stmt_insert_suspension_, 4);
+    }
+    if (sqlite3_step(stmt_insert_suspension_) != SQLITE_DONE) {
+        std::cerr << "[TelemetryDB] log_suspension failed: " << sqlite3_errmsg(db_) << "\n";
+    }
+    sqlite3_reset(stmt_insert_suspension_);
+}
+
+void TelemetryDB::log_event(const std::string& machine_id, const std::string& event_type, const std::string& reason, std::optional<int> operator_id) {
     if (!db_ || !stmt_insert_event_) return;
     std::lock_guard<std::mutex> lk(db_mtx_);
     sqlite3_reset(stmt_insert_event_);
-    sqlite3_bind_int(stmt_insert_event_, 1, machine_id);
+    sqlite3_bind_text(stmt_insert_event_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_event_, 2, event_type.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_event_, 3, reason.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt_insert_event_, 4, now_epoch());
-    sqlite3_bind_int(stmt_insert_event_, 5, operator_id);
+    if (operator_id.has_value()) {
+        sqlite3_bind_int(stmt_insert_event_, 5, operator_id.value());
+    } else {
+        sqlite3_bind_null(stmt_insert_event_, 5);
+    }
     if (sqlite3_step(stmt_insert_event_) != SQLITE_DONE) {
         std::cerr << "[TelemetryDB] log_event failed: " << sqlite3_errmsg(db_) << "\n";
     }
     sqlite3_reset(stmt_insert_event_);
 }
 
-void TelemetryDB::log_command(int machine_id, const std::string& action, const std::string& payload) {
+void TelemetryDB::log_command(const std::string& machine_id, const std::string& action, const std::string& payload) {
     if (!db_ || !stmt_insert_command_) return;
     std::lock_guard<std::mutex> lk(db_mtx_);
     sqlite3_reset(stmt_insert_command_);
-    sqlite3_bind_int(stmt_insert_command_, 1, machine_id);
+    sqlite3_bind_text(stmt_insert_command_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_command_, 2, action.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_command_, 3, payload.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt_insert_command_, 4, now_epoch());

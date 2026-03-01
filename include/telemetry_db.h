@@ -39,7 +39,7 @@ public:
 
     // Historical / Event Logging
 
-    void log_suspension(const std::string& machine_id, const std::string& reason, uint64_t start_ts_ms, std::optional<uint64_t> end_ts_ms);
+    void log_suspension(const std::string& machine_id, const std::string& reason, uint64_t start_hhmm, std::optional<uint64_t> end_hhmm);
 
     void log_event(const std::string& machine_id, const std::string& event_type, const std::string& reason, std::optional<int> operator_id);
 
@@ -64,11 +64,10 @@ private:
     sqlite3_stmt* stmt_insert_product_ = nullptr;
     sqlite3_stmt* stmt_insert_operation_ = nullptr;
     sqlite3_stmt* stmt_link_product_operation_ = nullptr;
+    sqlite3_stmt* stmt_insert_suspension_ = nullptr;
 
     
     // Old statements (to be removed after full migration)
     sqlite3_stmt* stmt_insert_event_ = nullptr;
     sqlite3_stmt* stmt_insert_command_ = nullptr;
-    sqlite3_stmt* stmt_select_machine_meta_ = nullptr;
-    sqlite3_stmt* stmt_insert_machine_meta_ = nullptr;
 };
