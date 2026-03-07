@@ -17,7 +17,7 @@ Core::~Core() {
 }
 
 bool Core::init() {
-    db_ = std::make_unique<TelemetryDB>("telemetry.db", false);          // The second parameter indicates that there will be no preloaded machines, In simulation MODE.
+    db_ = std::make_unique<TelemetryDB>("telemetry.db");
 
     //starting the MQTT
     mqtt_ = std::make_unique<MQTTManager>(this, db_.get());
@@ -73,10 +73,10 @@ void Core::on_machine_status(
     uint64_t production_count,
     uint32_t cycle_time_ms,
     uint64_t timestamp_ms,
-    std::optional<uint32_t> product_id,
-    std::optional<uint32_t> operation_id,
-    std::optional<uint32_t> operator_id,
-    std::optional<Sim_state> state
+    uint32_t product_id,
+    uint32_t operation_id,
+    uint32_t operator_id,
+    Sim_state state
 ) {
     std::lock_guard<std::mutex> lock(machine_mtx_);
 
@@ -102,22 +102,14 @@ void Core::on_machine_status(
 
     // Optional ID propagation (NON-DESTRUCTIVE)
     // Only update when present, Nullopt means "no change".
-    if(product_id.has_value()){
-        m.product_id = product_id;
-    }
 
-    if(operation_id.has_value()){
-        m.operation_id = operation_id;
-    }
+    m.product_id = product_id;
 
-    if(operator_id.has_value()){
-        m.operator_id = operator_id;
-    }
+    m.operation_id = operation_id;
 
-    //Simulator reported state update (if present)
-    if(state.has_value()){
-        m.reported_state = state.value();
-    }
+    m.operator_id = operator_id;
+
+    m.reported_state = state;
 
     //persistence (semantic, temporary right now)
     if(db_){
@@ -144,3 +136,4 @@ bool Core::get_machine_state(
         out = it->second;
         return true;
 }
+
