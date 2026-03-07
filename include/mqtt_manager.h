@@ -25,9 +25,9 @@ class IMachineEventSink{
             uint64_t production_count,
             uint32_t cycle_time_ms, 
             uint64_t timestamp_ms,
-            std::optional<uint32_t> product_id,
-            std::optional<uint32_t> operation_id,
-            std::optional<uint32_t> operator_id,
+            uint32_t product_id,
+            uint32_t operation_id,
+            uint32_t operator_id,
             std::optional<Sim_state> state
         ) = 0;
 
