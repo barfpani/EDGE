@@ -2,10 +2,9 @@
 
 #include <string>
 #include <vector>
-#include <optional> 
 #include <mutex>
 #include <sqlite3.h>
-
+#include <optional>
 
 class TelemetryDB {
 public:
@@ -16,7 +15,7 @@ public:
 
     // Controllers
     bool controller_exist(const std::string& controller_id);
-    bool insert_controller(const std::string& controller_id, const std::string& name, const std::string& serial, uint64_t created_ts_ms);
+    bool insert_controller(const std::string& controller_id, const std::string& name, const std::string& user, uint64_t created_ts_ms);
 
     // Machines
     bool machine_exist(const std::string& machine_id);
@@ -32,18 +31,19 @@ public:
 
     // Operations
     bool operation_exist(int operation_id);
-    bool insert_operation(int operation_id, std::string& name);
+    bool insert_operation(int operation_id, const std::string& name);
 
     // Product_operation mapping
     bool link_product_operation(int product_id, int operation_id);
 
     // Historical / Event Logging
 
-    void log_suspension(const std::string& machine_id, const std::string& reason, uint64_t start_hhmm, std::optional<uint64_t> end_hhmm);
+    void log_suspension(const std::string& machine_id, const std::string& reason, uint64_t start_hhmm, uint64_t end_hhmm);
 
-    void log_event(const std::string& machine_id, const std::string& event_type, const std::string& reason, std::optional<int> operator_id);
+    void log_breakdown(const std::string& machine_id, const std::string& reason, int operator_id);
+    void log_event(const std::string& machine_id, const std::string& event_type, const std::string& reason, int operator_id, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm);
 
-    void log_command(const std::string& machine_id, const std::string& command, const std::string& payload);
+    void log_command(const std::string& machine_id, const std::string& command, int operator_id, const std::string& payload);
 
 private:
 
@@ -66,8 +66,7 @@ private:
     sqlite3_stmt* stmt_link_product_operation_ = nullptr;
     sqlite3_stmt* stmt_insert_suspension_ = nullptr;
 
-    
-    // Old statements (to be removed after full migration)
-    sqlite3_stmt* stmt_insert_event_ = nullptr;
+    // Historical logging statements.
+    sqlite3_stmt* stmt_insert_breakdown_ = nullptr;
     sqlite3_stmt* stmt_insert_command_ = nullptr;
 };
