@@ -19,7 +19,7 @@ enum class Sim_state : uint8_t {
     RUNNING   = 0,
     IDLE      = 1,
     BREAKDOWN = 2, 
-    SUSPEND   = 3
+    SUSPENSION   = 3
 };
 
 //Machine runtime state
@@ -43,9 +43,9 @@ struct MachineState{
     // - These are NOT invariants
     // - They may be absent (null in payload)
     // - They are updated only when present
-    std::optional<uint32_t> product_id;
-    std::optional<uint32_t> operation_id;
-    std::optional<uint32_t> operator_id;
+    uint32_t product_id;
+    uint32_t operation_id;
+    uint32_t operator_id;
 
     // Derived
     bool seen = false;           // ever seen on the wire.
@@ -73,10 +73,10 @@ public:
         uint64_t production_count,
         uint32_t cycle_time_ms,
         uint64_t timestamp_ms,
-        std::optional<uint32_t> product_id,
-        std::optional<uint32_t> operation_id,
-        std::optional<uint32_t> operator_id,
-        std::optional<Sim_state> state
+        uint32_t product_id,
+        uint32_t operation_id,
+        uint32_t operator_id,
+        Sim_state state
     );
 
     bool get_machine_state(const std::string& machine_id, MachineState& out ) const; 
@@ -85,7 +85,7 @@ private:
 
     // Machine registry
     MachineState& get_or_create_machine(
-        const std::string& mahcine_id
+        const std::string& machine_id
     );
 
     // Owned modules
