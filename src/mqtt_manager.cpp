@@ -210,32 +210,21 @@ void MQTTManager::process_loop(){
             }
             std::cout << "[MQTT] Message from: " << machine_id << " Payload: " << payload << "\n";
 
-            // Optional based IDs
-            std::optional<uint32_t> product_id;
-            std::optional<uint32_t> operation_id;
-            std::optional<uint32_t> operator_id;
-
-            if(j.contains("product_id") && !j["product_id"].is_null())
-                product_id = j["product_id"].get<uint32_t>();
-            
-            if(j.contains("operation_id") && !j["operation_id"].is_null())
-                operation_id = j["operation_id"].get<uint32_t>();
-
-            if(j.contains("operator_id") && !j["operator_id"].is_null())
-                operator_id = j["operator_id"].get<uint32_t>();
+            // Required IDs
+            uint32_t product_id = j["product_id"].get<uint32_t>();
+            uint32_t operation_id = j["operation_id"].get<uint32_t>();
+            uint32_t operator_id = j["operator_id"].get<uint32_t>();
 
 
-            // (Simulator ENUM based) machine state extraction   
-            std::optional<Sim_state> state;
-            if(j.contains("status") && j["status"].is_number_integer()){
-                uint8_t raw = j["status"].get<uint8_t>();
-                switch(raw){
-                    case 0: state = Sim_state::RUNNING;     break;
-                    case 1: state = Sim_state::IDLE;        break;
-                    case 2: state = Sim_state::BREAKDOWN;   break;
-                    case 3: state = Sim_state::SUSPEND;     break;
-                    default: break;
-                }
+            // (Simulator ENUM based) machine state extraction
+            Sim_state state = Sim_state::IDLE;
+            uint8_t raw = j["status"].get<uint8_t>();
+            switch(raw){
+                case 0: state = Sim_state::RUNNING;     break;
+                case 1: state = Sim_state::IDLE;        break;
+                case 2: state = Sim_state::BREAKDOWN;   break;
+                case 3: state = Sim_state::SUSPEND;     break;
+                default: state = Sim_state::IDLE;       break;
             }
             
             uint64_t production_count = 
