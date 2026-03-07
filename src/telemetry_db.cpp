@@ -200,7 +200,7 @@ void TelemetryDB::finalize_statements() {
 // Static data operations (Controllers, Machines, Operators, Products, Operations, Product-Operation mapping)
 
 bool TelemetryDB::controller_exist(const std::string& controller_id){
-    const char* sql = "SELECT 1 FROM controller_st WHERE id = ?;";
+    const char* sql = "SELECT 1 FROM controller_st WHERE id = ? LIMIT 1;";
     sqlite3_stmt* stmt = nullptr;
     std::lock_guard<std::mutex> lk(db_mtx_);
 
@@ -233,7 +233,7 @@ bool TelemetryDB::insert_controller(const std::string& controller_id, const std:
 }
 
 bool TelemetryDB::machine_exist(const std::string& machine_id){
-    const char* sql = "SELECT 1 FROM machine_st WHERE id = ?;";
+    const char* sql = "SELECT 1 FROM machine_st WHERE id = ? LIMIT 1;";
     sqlite3_stmt* stmt = nullptr;
     std::lock_guard<std::mutex> lk(db_mtx_);
 
@@ -263,8 +263,128 @@ bool TelemetryDB::insert_machine(const std::string& machine_id, const std::strin
     return ok;
 }
 
+bool TelemetryDB::operator_exist(int operator_id){
+    const char* sql = "SELECT 1 FROM operator_st WHERE id = ? LIMIT 1;";
+
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard <std::mutex> lk(db_mtx_);
+
+    if(sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK){
+        return false;
+    }
+     sqlite3_bind_int(stmt, 1,  operator_id);
+
+     bool exist = (sqlite3_step(stmt) == SQLITE_ROW);
+
+     sqlite3_finalize(stmt);
+     return exist;
+}
+
+bool TelemetryDB::insert_operator(int operator_id, const std::string& name, uint64_t created_ts_ms){
+
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_insert_operator_);
+
+    sqlite3_bind_int(stmt_insert_operator_, 1, operator_id);
+    sqlite3_bind_text(stmt_insert_operator_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt_insert_operator_, 3, created_ts_ms);
+
+    bool ok = sqlite3_step(stmt_insert_operator_) == SQLITE_DONE;
+
+    sqlite3_reset(stmt_insert_operator_);
+    return ok;
+}
+
+bool TelemetryDB::product_exist(int product_id)
+{
+    const char* sql = "SELECT 1 FROM product_st WHERE id=? LIMIT 1;";
+
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    if(sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return false;
+
+    sqlite3_bind_int(stmt, 1, product_id);
+
+    bool exists = (sqlite3_step(stmt) == SQLITE_ROW);
+
+    sqlite3_finalize(stmt);
+    return exists;
+}
 
 
+bool TelemetryDB::insert_product(int product_id, const std::string& name, const std::optional<std::string>& customer_id, uint64_t created_ts_ms){
+    
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_insert_product_);
+
+    sqlite3_bind_int(stmt_insert_product_, 1, product_id);
+    sqlite3_bind_text(stmt_insert_product_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+
+    if(customer_id.has_value())
+        sqlite3_bind_text(stmt_insert_product_, 3, customer_id->c_str(), -1, SQLITE_TRANSIENT);
+    else
+        sqlite3_bind_null(stmt_insert_product_, 3);
+
+    sqlite3_bind_int64(stmt_insert_product_, 4, created_ts_ms);
+
+    bool ok = sqlite3_step(stmt_insert_product_) == SQLITE_DONE;
+
+    sqlite3_reset(stmt_insert_product_);
+    return ok;
+}
+
+bool TelemetryDB::operation_exist(int operation_id)
+{
+    const char* sql = "SELECT 1 FROM operation_st WHERE id=? LIMIT 1;";
+
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    if(sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return false;
+
+    sqlite3_bind_int(stmt, 1, operation_id);
+
+    bool exists = (sqlite3_step(stmt) == SQLITE_ROW);
+
+    sqlite3_finalize(stmt);
+    return exists;
+}
+
+
+bool TelemetryDB::insert_operation(int operation_id, const std::string& name)
+{
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_insert_operation_);
+
+    sqlite3_bind_int(stmt_insert_operation_, 1, operation_id);
+    sqlite3_bind_text(stmt_insert_operation_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+
+    bool ok = sqlite3_step(stmt_insert_operation_) == SQLITE_DONE;
+
+    sqlite3_reset(stmt_insert_operation_);
+    return ok;
+}
+
+bool TelemetryDB::link_product_operation(int product_id, int operation_id){
+    
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_link_product_operation_);
+
+    sqlite3_bind_int(stmt_link_product_operation_, 1, product_id);
+    sqlite3_bind_int(stmt_link_product_operation_, 2, operation_id);
+
+    bool ok = sqlite3_step(stmt_link_product_operation_) == SQLITE_DONE;
+
+    sqlite3_reset(stmt_link_product_operation_);
+    return ok;
+}
 
 
 // ---------------- HISTORICAL LOGGING ----------------
