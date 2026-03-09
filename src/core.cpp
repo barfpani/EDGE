@@ -67,60 +67,72 @@ MachineState& Core::get_or_create_machine(
 
 //These will be called by MQTTManager
 
-
 void Core::on_machine_status(
-    const std::string& machine_id,
+    const::std::string& machine_id,
     uint64_t production_count,
     uint32_t cycle_time_ms,
     uint64_t timestamp_ms,
     uint32_t product_id,
     uint32_t operation_id,
     uint32_t operator_id,
-    Sim_state state
-) {
-    std::lock_guard<std::mutex> lock(machine_mtx_);
+    std::optional<Sim_state> state)
 
-    // Get or create machine memory slot.
-    MachineState& m = get_or_create_machine(machine_id);
+    {
+        std::lock_guard<std::mutex> lock(machine_mtx_);
 
-    //code invariants
-    m.seen = true;
-    m.last_seen_ts_ms = timestamp_ms;
-    
-    //derived producing logic
-    //Producing is true only if production count is increased
-    if(production_count > m.production_count){
-        m.producing = true;
+        MachineState& m = get_or_create_machine(machine_id);
+
+        bool first_seen = !m.seen;
+        Sim_state prev_state = m.reported_state;
+
+        if(first_seen){
+            m.seen = true;
+
+            if(db_){
+                std::string controller_id = "Unknown";
+                db_-> insert_machine(machine_id, controller_id);
+            }
+        }
+
+        //Update telemetry
+        m.last_seen_ts_ms = timestamp_ms;
+        m.last_cycle_time_ms = cycle_time_ms;
+
+        m.product_id = product_id;
+        m.operation_id = operation_id;
+        m.operator_id = operator_id;
+
+        // Production detection logic (simple heuristic)
+        if(production_count > m.production_count){
+            m.producing = true;
+        }
+        else{
+            m.producing = false;
+        }
+        production_count = production_count;
+
+        //Update state
+        if(state.has_value()){
+            m.reported_state = state.value();
+        }
+        Sim_state new_state = m.reported_state;
+
+        // Detect transition in states and log events accordingly
+        if(!first_seen && prev_state != new_state){
+            
+            if(db_){
+                if(new_state == Sim_state::BREAKDOWN){
+                    db_-> log_breakdown(machine_id, "Machine entered breakdown", operator_id);
+                }
+            }
+            else if(new_state == Sim_state::SUSPENSION){
+                db_->log_suspension(machine_id, "Machine entered suspension", timestamp_ms, std::nullopt);
+            }
+        
+            std::cout << "[Core] State transition " << machine_id << "  : " << static_cast<int>(prev_state) << " -> " << static_cast<int>(new_state) << "\n";
+        }
+
     }
-    else{
-        m.producing = false;
-    }
-
-    //update telemetry (last known)
-    m.production_count = production_count;
-    m.last_cycle_time_ms = static_cast<int32_t>(cycle_time_ms);
-
-    // Optional ID propagation (NON-DESTRUCTIVE)
-    // Only update when present, Nullopt means "no change".
-
-    m.product_id = product_id;
-
-    m.operation_id = operation_id;
-
-    m.operator_id = operator_id;
-
-    m.reported_state = state;
-
-    //persistence (semantic, temporary right now)
-    if(db_){
-        db_->insert_machine_status(
-            machine_id,
-            production_count,
-            cycle_time_ms,
-            timestamp_ms
-        );
-    }
-}
 
 bool Core::get_machine_state(
     const std::string& machine_id,
