@@ -248,14 +248,13 @@ bool TelemetryDB::machine_exist(const std::string& machine_id){
     return exist;
 }
 
-bool TelemetryDB::insert_machine(const std::string& machine_id, const std::string& controller, const std::string& name){
+bool TelemetryDB::insert_machine(const std::string& machine_id, const std::string& controller){
     std::lock_guard<std::mutex> lk(db_mtx_);
 
     sqlite3_reset(stmt_insert_machine_);
 
     sqlite3_bind_text(stmt_insert_machine_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_machine_, 2, controller.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt_insert_machine_, 3, name.c_str(), -1, SQLITE_TRANSIENT);
 
     bool ok = sqlite3_step(stmt_insert_machine_) == SQLITE_DONE;
 
@@ -388,15 +387,19 @@ bool TelemetryDB::link_product_operation(int product_id, int operation_id){
 
 
 // ---------------- HISTORICAL LOGGING ----------------
-void TelemetryDB::log_suspension(const std::string& machine_id, const std::string& reason, uint64_t start_hhmm, uint64_t end_hhmm){
+void TelemetryDB::log_suspension(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm){
     if(!db_ || !stmt_insert_suspension_) return;
     std::lock_guard<std::mutex> lk(db_mtx_);
     sqlite3_reset(stmt_insert_suspension_);
     sqlite3_bind_text(stmt_insert_suspension_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_suspension_, 2, reason.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(stmt_insert_suspension_, 3, start_hhmm);
-    sqlite3_bind_int64(stmt_insert_suspension_, 4, end_hhmm);
 
+    if(start_hhmm.has_value()){
+        sqlite3_bind_int64(stmt_insert_suspension_, 3, start_hhmm.value());
+    }
+    if(end_hhmm.has_value()){
+        sqlite3_bind_int64(stmt_insert_suspension_, 4, end_hhmm.value());
+    }
     if (sqlite3_step(stmt_insert_suspension_) != SQLITE_DONE) {
         std::cerr << "[TelemetryDB] log_suspension failed: " << sqlite3_errmsg(db_) << "\n";
     }
@@ -415,24 +418,6 @@ void TelemetryDB::log_breakdown(const std::string& machine_id, const std::string
         std::cerr << "[TelemetryDB] log_breakdown failed: " << sqlite3_errmsg(db_) << "\n";
     }
     sqlite3_reset(stmt_insert_breakdown_);
-}
-
-void TelemetryDB::log_event(const std::string& machine_id, const std::string& event_type, const std::string& reason, int operator_id, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm) {
-    // Compatibility shim while callers migrate to dedicated APIs.
-    if (event_type == "Breakdown" || event_type == "BREAKDOWN" || event_type == "breakdown") {
-        log_breakdown(machine_id, reason, operator_id);
-    }
-    else if(event_type == "Suspension" || event_type == "SUSPENSION" || event_type == "suspension") {
-        log_suspension(machine_id, reason, start_hhmm.value_or(now_epoch()), end_hhmm.value_or(0));
-    }
-    else {
-        std::cerr << "[TelemetryDB] log_event received unknown event_type: " << event_type << "\n";
-    }
-
-    // This case sensitive will be implemented in the core. Only the "if" statement is important here, so the log_event api is not needed. Or we can do this thing is that,
-    // keep the log_event api and use it for routing suspension and breakdown event. but core will only call the log_event for these two events and not for any other event.
-    // and then inside the log_event we can have the if statement for capturing the "breakdown" and "suspension" event_type and then log it accordingly.
-    // This way we can maintain a single point of entry for all events and also to have a structured logging for breakdown and suspension events.
 }
 
 
