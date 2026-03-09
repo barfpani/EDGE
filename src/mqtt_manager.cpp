@@ -223,7 +223,7 @@ void MQTTManager::process_loop(){
                 case 0: state = Sim_state::RUNNING;     break;
                 case 1: state = Sim_state::IDLE;        break;
                 case 2: state = Sim_state::BREAKDOWN;   break;
-                case 3: state = Sim_state::SUSPEND;     break;
+                case 3: state = Sim_state::SUSPENSION;     break;
                 default: state = Sim_state::IDLE;       break;
             }
             
