@@ -19,7 +19,7 @@ public:
 
     // Machines
     bool machine_exist(const std::string& machine_id);
-    bool insert_machine(const std::string& machine_id, const std::string& controller, const std::string& name);
+    bool insert_machine(const std::string& machine_id, const std::string& controller);
 
     // Operators
     bool operator_exist(int operator_id);
@@ -38,7 +38,7 @@ public:
 
     // Historical / Event Logging
 
-    void log_suspension(const std::string& machine_id, const std::string& reason, uint64_t start_hhmm, uint64_t end_hhmm);
+    void log_suspension(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm);
 
     void log_breakdown(const std::string& machine_id, const std::string& reason, int operator_id);
     void log_event(const std::string& machine_id, const std::string& event_type, const std::string& reason, int operator_id, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm);
