@@ -76,7 +76,7 @@ public:
         uint32_t product_id,
         uint32_t operation_id,
         uint32_t operator_id,
-        Sim_state state
+        std::optional<Sim_state> state
     );
 
     bool get_machine_state(const std::string& machine_id, MachineState& out ) const; 
