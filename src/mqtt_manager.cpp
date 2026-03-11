@@ -189,18 +189,13 @@ void MQTTManager::process_loop(){
             queue_.pop_front();
         }
 
-        // Old message arrived work, with new string based "machine_id" and the legacy ones.
+        // Message processing
 
         try{
             const std:: string topic = msg.topic;
             const std:: string payload = msg.payload;
 
             auto j = json::parse(payload);
-
-            // Legacy payload ID (temporary)
-            int id = j.contains("machine_id")
-            ? j["machine_id"].get<int>()
-            : j.value("machineId", -1);
 
             // Extracting machine_id from the topic
             std::string machine_id;
@@ -247,30 +242,11 @@ void MQTTManager::process_loop(){
                     production_count,
                     cycle_time_ms,
                     timestamp_ms,
-                    product_id,                             //These are grey bcz they are optional IDs
-                    operation_id,
+                    product_id,                             
                     operator_id,
+                    operation_id,
                     state
                 );
-            }
-
-            // Legacy DB path (temporary)
-            if(db_ && id >= 0){
-                db_->update_realtime(
-                    id,
-                    j.value("temperature", 0.0),
-                    j.value("load", 0.0),
-                    j.value("rpm", 0.0),
-                    j.value("status", std::string("idle"))
-                );
-
-                if(j.contains("event")) {
-                    db_->log_event(
-                        id,
-                        j["event"].get<std::string>(),
-                        j.value("reason", std::string(""))
-                    );
-                }
             }
         }
         catch(const std::exception& e){

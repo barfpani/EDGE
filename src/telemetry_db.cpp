@@ -95,7 +95,6 @@ void TelemetryDB::init_schema() {
             machine_id TEXT NOT NULL,
             action TEXT NOT NULL,
             operator_id INTEGER NOT NULL,
-            payload TEXT,
             timestamp INTEGER NOT NULL,
             FOREIGN KEY (operator_id) REFERENCES operator_st(id),
             FOREIGN KEY(machine_id) REFERENCES machine_st(id)
@@ -132,7 +131,7 @@ bool TelemetryDB::prepare_statements() {
     }
 
     const char* insert_command_sql =
-        "INSERT INTO commands (machine_id, action, operator_id, payload, timestamp) VALUES (?, ?, ?, ?, ?);";
+        "INSERT INTO commands (machine_id, action, operator_id, timestamp) VALUES (?, ?, ?, ?);";
     if (sqlite3_prepare_v2(db_, insert_command_sql, -1, &stmt_insert_command_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_command failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
@@ -421,14 +420,14 @@ void TelemetryDB::log_breakdown(const std::string& machine_id, const std::string
 }
 
 
-void TelemetryDB::log_command(const std::string& machine_id, const std::string& command, int operator_id, const std::string& payload) {
+void TelemetryDB::log_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id) {
     if (!db_ || !stmt_insert_command_) return;
     std::lock_guard<std::mutex> lk(db_mtx_);
     sqlite3_reset(stmt_insert_command_);
     sqlite3_bind_text(stmt_insert_command_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_command_, 2, command.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt_insert_command_, 3, operator_id);
-    sqlite3_bind_text(stmt_insert_command_, 4, payload.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt_insert_command_, 3, reason.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt_insert_command_, 4, operator_id);
     sqlite3_bind_int64(stmt_insert_command_, 5, now_epoch());
     if (sqlite3_step(stmt_insert_command_) != SQLITE_DONE) {
         std::cerr << "[TelemetryDB] log_command failed: " << sqlite3_errmsg(db_) << "\n";
@@ -477,4 +476,10 @@ Type of EVENTS for a machine : Breakdown and Suspension.
     the "Core" orchestrator, which will allow us to maintain a consistent logging mechanism for all commands and also to 
     enrich the commmand logs with the optional contextual IDs when available.
 
+    The http_server is the only component which is left from refactoring, It'll talk to the simulator for issuing the commands, 
+    and it'll also receive the machine events from the simulator. So we can re-route the command issuing part of the http_server
+    to use the "log_comman" API. the "command" post will be used for pulling the machine out of suspension or breakdown. And to 
+    put the machine into suspension? there's a dedicated API for that. 
+
+    Rn have to implement two new apis inside core which will be used by the http_server, "Issue_command" and "Suspend_machine".
  */

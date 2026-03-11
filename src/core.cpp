@@ -149,3 +149,7 @@ bool Core::get_machine_state(
         return true;
 }
 
+bool Core::issue_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id){
+     
+}
+

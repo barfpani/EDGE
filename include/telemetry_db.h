@@ -39,11 +39,8 @@ public:
     // Historical / Event Logging
 
     void log_suspension(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm);
-
     void log_breakdown(const std::string& machine_id, const std::string& reason, int operator_id);
-    void log_event(const std::string& machine_id, const std::string& event_type, const std::string& reason, int operator_id, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm);
-
-    void log_command(const std::string& machine_id, const std::string& command, int operator_id, const std::string& payload);
+    void log_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id);
 
 private:
 

@@ -16,8 +16,7 @@ public:
     void stop();
 
 private:
-    TelemetryDB* db_;
-    MQTTManager* mqtt_;
+    Core* core_;                    // non owning
     std::atomic<bool> running_;
     std::thread server_thread_;
     httplib::Server svr;
