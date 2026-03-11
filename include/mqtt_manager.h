@@ -51,7 +51,7 @@ public:
 
     //runtime API
     void subscribe(const std::string& topic);
-    void publish(const std::string& topic, const std::string& payload, std::string& reason);
+    void publish(const std::string& topic, const std::string& payload, const std::string& reason);
 
     // wiring to DB
     void set_db(TelemetryDB* db) { db_ = db; }
@@ -78,7 +78,6 @@ private:
 
     // simulator helpers
 
-    void handle_status_message(const std::string topic, const std::string payload);
     static bool extract_machine_id(const std::string& topic, std::string& out_machine_id);
 
     //Core wiring (non-owning)

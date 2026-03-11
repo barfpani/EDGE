@@ -150,6 +150,28 @@ bool Core::get_machine_state(
 }
 
 bool Core::issue_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id){
-     
+    if(mqtt_){
+        mqtt_-> publish("PPTPL/edge/170X24024/" + machine_id + "/command", command, reason);
+        std::cout << "[Core] Issued command to " << machine_id << " Command: " << command << "Reason: " << reason << "Operator ID: " << operator_id << "\n";
+        return true;
+        
+        if(db_){
+            db_ -> log_command(machine_id, command, reason, operator_id);
+        }
+    }
+    std::cerr << "[Core] MQTT module not available. Cannot issue command.\n";
+    return false;
 }
 
+bool Core::suspend_machine(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm){
+    if(mqtt_){
+        mqtt_ -> publish("PPTPL/edge/170X24024/" + machine_id + "/suspend", R"({"status":"suspended"})", reason);
+        std::cout << "[Core] Machine : " << machine_id << " suspended. Reason : " << reason << "\n";    
+        
+        if(db_){
+            db_ -> log_suspension(machine_id, reason, start_hhmm, end_hhmm);
+        }  
+    }
+    std::cerr << "[Core] MQTT module not available. Cannot suspend machine.\n";
+    return false;
+}
