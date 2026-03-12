@@ -4,12 +4,12 @@
 #include <thread>
 #include <atomic>
 #include <httplib.h>
-#include "telemetry_db.h"
-#include "mqtt_manager.h"
+
+class Core;
 
 class HTTPServer {
 public:
-    HTTPServer(TelemetryDB* db, MQTTManager* mqtt);
+    HTTPServer(Core* core);
     ~HTTPServer();
 
     bool start(int port);
@@ -17,9 +17,12 @@ public:
 
 private:
     Core* core_;                    // non owning
-    std::atomic<bool> running_;
+    std::atomic<bool> running_{false};
+
     std::thread server_thread_;
     httplib::Server svr;
+
+    void register_routes();
 };
 
 #endif
