@@ -319,7 +319,7 @@ void MQTTManager::subscribe(const std::string& topic){
     }
 }
 
-void MQTTManager::publish(const std::string& topic, const std::string& payload, std::string& reason){
+void MQTTManager::publish(const std::string& topic, const std::string& payload, const std::string& reason){
     if(!connected_){
         std::cerr << "[MQTT] Publish failed: not connected\n";
         return;
