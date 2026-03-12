@@ -79,7 +79,8 @@ public:
         std::optional<Sim_state> state
     );
 
-    bool get_machine_state(const std::string& machine_id, MachineState& out ) const; 
+    bool get_machine_state(const std::string& machine_id, MachineState& out) const;
+    std::vector<MachineState> get_all_machines() const;
 
     bool issue_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id);
     bool suspend_machine(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm);
