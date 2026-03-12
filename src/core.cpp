@@ -149,6 +149,15 @@ bool Core::get_machine_state(
         return true;
 }
 
+std::vector<MachineState> Core::get_all_machines() const {
+    std::lock_guard<std::mutex> lock(machine_mtx_);
+    std::vector<MachineState> all;
+    for(const auto& kv : machines_){
+        all.push_back(kv.second);
+    }
+    return all;
+}
+
 bool Core::issue_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id){
     if(mqtt_){
         mqtt_-> publish("PPTPL/edge/170X24024/" + machine_id + "/command", command, reason);
@@ -174,4 +183,5 @@ bool Core::suspend_machine(const std::string& machine_id, const std::string& rea
     }
     std::cerr << "[Core] MQTT module not available. Cannot suspend machine.\n";
     return false;
+
 }
