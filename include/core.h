@@ -6,6 +6,7 @@
 #include <mutex>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 
 //Forward declarations
@@ -38,14 +39,10 @@ struct MachineState{
     //What the simulator CLAIMS the machine is doing (This is temporary, and will be changed before the trials)
     Sim_state reported_state = Sim_state::IDLE;
 
-    //Optional contextual IDs (numeric, last known)
-    // IMP
-    // - These are NOT invariants
-    // - They may be absent (null in payload)
-    // - They are updated only when present
-    uint32_t product_id;
-    uint32_t operation_id;
-    uint32_t operator_id;
+    // Contextual IDs may legitimately be absent in some states, such as suspension.
+    std::optional<uint32_t> product_id;
+    std::optional<uint32_t> operation_id;
+    std::optional<uint32_t> operator_id;
 
     // Derived
     bool seen = false;           // ever seen on the wire.
@@ -73,10 +70,10 @@ public:
         uint64_t production_count,
         uint32_t cycle_time_ms,
         uint64_t timestamp_ms,
-        uint32_t product_id,
-        uint32_t operation_id,
-        uint32_t operator_id,
-        std::optional<Sim_state> state
+        std::optional<uint32_t> product_id,
+        std::optional<uint32_t> operation_id,
+        std::optional<uint32_t> operator_id,
+        Sim_state state
     );
 
     bool get_machine_state(const std::string& machine_id, MachineState& out) const;
