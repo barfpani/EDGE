@@ -1,7 +1,7 @@
 #include "telemetry_db.h"
 #include <iostream>
 #include <chrono>
-#include <optional>
+#include <optional> 
 
 using namespace std::chrono;
 
@@ -93,7 +93,8 @@ void TelemetryDB::init_schema() {
         CREATE TABLE IF NOT EXISTS commands (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             machine_id TEXT NOT NULL,
-            action TEXT NOT NULL,
+            command TEXT NOT NULL,
+            reason TEXT,
             operator_id INTEGER NOT NULL,
             timestamp INTEGER NOT NULL,
             FOREIGN KEY (operator_id) REFERENCES operator_st(id),
@@ -131,7 +132,7 @@ bool TelemetryDB::prepare_statements() {
     }
 
     const char* insert_command_sql =
-        "INSERT INTO commands (machine_id, action, operator_id, timestamp) VALUES (?, ?, ?, ?);";
+        "INSERT INTO commands (machine_id, command, operator_id, reason, timestamp) VALUES (?, ?, ?, ?, ?);";
     if (sqlite3_prepare_v2(db_, insert_command_sql, -1, &stmt_insert_command_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_command failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
@@ -196,6 +197,7 @@ void TelemetryDB::finalize_statements() {
     if (stmt_link_product_operation_) { sqlite3_finalize(stmt_link_product_operation_); stmt_link_product_operation_ = nullptr; }
     if (stmt_insert_suspension_) { sqlite3_finalize(stmt_insert_suspension_); stmt_insert_suspension_ = nullptr; }
 }
+
 // Static data operations (Controllers, Machines, Operators, Products, Operations, Product-Operation mapping)
 
 bool TelemetryDB::controller_exist(const std::string& controller_id){
