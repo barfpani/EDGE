@@ -205,12 +205,6 @@ void MQTTManager::process_loop(){
             }
             std::cout << "[MQTT] Message from: " << machine_id << " Payload: " << payload << "\n";
 
-            // Required IDs
-            uint32_t product_id = j["product_id"].get<uint32_t>();
-            uint32_t operation_id = j["operation_id"].get<uint32_t>();
-            uint32_t operator_id = j["operator_id"].get<uint32_t>();
-
-
             // (Simulator ENUM based) machine state extraction
             Sim_state state = Sim_state::IDLE;
             uint8_t raw = j["status"].get<uint8_t>();
@@ -218,8 +212,33 @@ void MQTTManager::process_loop(){
                 case 0: state = Sim_state::RUNNING;     break;
                 case 1: state = Sim_state::IDLE;        break;
                 case 2: state = Sim_state::BREAKDOWN;   break;
-                case 3: state = Sim_state::SUSPENSION;     break;
+                case 3: state = Sim_state::SUSPENSION;  break;
                 default: state = Sim_state::IDLE;       break;
+            }
+
+            auto parse_optional_id = [&](const char* key) -> std::optional<uint32_t> {
+                if(!j.contains(key) || j[key].is_null()) {
+                    return std::nullopt;
+                }
+                return j[key].get<uint32_t>();
+            };
+
+            std::optional<uint32_t> product_id = parse_optional_id("product_id");
+            std::optional<uint32_t> operation_id = parse_optional_id("operation_id");
+            std::optional<uint32_t> operator_id = parse_optional_id("operator_id");
+
+            const bool ids_present =
+                product_id.has_value() &&
+                operation_id.has_value() &&
+                operator_id.has_value();
+
+            // Suspension legitimately clears the contextual IDs. Running/breakdown should not.
+            if(state == Sim_state::RUNNING || state == Sim_state::BREAKDOWN) {
+                if(!ids_present) {
+                    std::cerr << "[MQTT] Invalid payload for state " << static_cast<int>(state)
+                              << ": required IDs are null. Topic: " << topic << "\n";
+                    continue;
+                }
             }
             
             uint64_t production_count = 
@@ -242,9 +261,9 @@ void MQTTManager::process_loop(){
                     production_count,
                     cycle_time_ms,
                     timestamp_ms,
-                    product_id,                             
-                    operator_id,
+                    product_id,
                     operation_id,
+                    operator_id,
                     state
                 );
             }
