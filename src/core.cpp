@@ -24,7 +24,7 @@ bool Core::init() {
     mqtt_ -> start();
 
     //starting HTTP server
-    http_ = std::make_unique<HTTPServer>(db_.get(), mqtt_.get());
+    http_ = std::make_unique<HTTPServer>(this);
     http_-> start(8080);
 
     return true;
@@ -68,71 +68,57 @@ MachineState& Core::get_or_create_machine(
 //These will be called by MQTTManager
 
 void Core::on_machine_status(
-    const::std::string& machine_id,
+    const std::string& machine_id,
     uint64_t production_count,
     uint32_t cycle_time_ms,
     uint64_t timestamp_ms,
-    uint32_t product_id,
-    uint32_t operation_id,
-    uint32_t operator_id,
-    std::optional<Sim_state> state)
+    std::optional<uint32_t> product_id,
+    std::optional<uint32_t> operation_id,
+    std::optional<uint32_t> operator_id,
+    Sim_state state
+) {
+    std::lock_guard<std::mutex> lock(machine_mtx_);
 
-    {
-        std::lock_guard<std::mutex> lock(machine_mtx_);
+    MachineState& m = get_or_create_machine(machine_id);
 
-        MachineState& m = get_or_create_machine(machine_id);
+    bool first_seen = !m.seen;
+    Sim_state prev_state = m.reported_state;
 
-        bool first_seen = !m.seen;
-        Sim_state prev_state = m.reported_state;
+    if(first_seen){
+        m.seen = true;
 
-        if(first_seen){
-            m.seen = true;
-
-            if(db_){
-                std::string controller_id = "Unknown";
-                db_-> insert_machine(machine_id, controller_id);
-            }
+        if(db_){
+            std::string controller_id = "Unknown";
+            db_->insert_machine(machine_id, controller_id);
         }
+    }
 
-        //Update telemetry
-        m.last_seen_ts_ms = timestamp_ms;
-        m.last_cycle_time_ms = cycle_time_ms;
+    // Producing is derived from count delta before we overwrite the last value.
+    m.producing = production_count > m.production_count;
 
-        m.product_id = product_id;
-        m.operation_id = operation_id;
-        m.operator_id = operator_id;
+    m.last_seen_ts_ms = timestamp_ms;
+    m.last_cycle_time_ms = cycle_time_ms;
+    m.production_count = production_count;
+    m.product_id = product_id;
+    m.operation_id = operation_id;
+    m.operator_id = operator_id;
+    m.reported_state = state;
 
-        // Production detection logic (simple heuristic)
-        if(production_count > m.production_count){
-            m.producing = true;
-        }
-        else{
-            m.producing = false;
-        }
-        production_count = production_count;
+    Sim_state new_state = m.reported_state;
 
-        //Update state
-        if(state.has_value()){
-            m.reported_state = state.value();
-        }
-        Sim_state new_state = m.reported_state;
-
-        // Detect transition in states and log events accordingly
-        if(!first_seen && prev_state != new_state){
-            
-            if(db_){
-                if(new_state == Sim_state::BREAKDOWN){
-                    db_-> log_breakdown(machine_id, "Machine entered breakdown", operator_id);
-                }
-            }
-            else if(new_state == Sim_state::SUSPENSION){
+    if(!first_seen && prev_state != new_state){
+        if(db_){
+            if(new_state == Sim_state::BREAKDOWN && operator_id.has_value()){
+                db_->log_breakdown(machine_id, "Machine entered breakdown", static_cast<int>(operator_id.value()));
+            } else if(new_state == Sim_state::SUSPENSION){
                 db_->log_suspension(machine_id, "Machine entered suspension", timestamp_ms, std::nullopt);
             }
-        
-            std::cout << "[Core] State transition " << machine_id << "  : " << static_cast<int>(prev_state) << " -> " << static_cast<int>(new_state) << "\n";
         }
 
+        std::cout << "[Core] State transition " << machine_id << " : "
+                  << static_cast<int>(prev_state) << " -> " << static_cast<int>(new_state) << "\n";
     }
+}
 
 bool Core::get_machine_state(
     const std::string& machine_id,
