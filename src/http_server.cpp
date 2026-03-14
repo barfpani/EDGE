@@ -20,7 +20,7 @@ void HTTPServer::register_routes(){
     });
 
     //---------------/Machines--------------
-    svr.Get("/machines", [this](const httplib::Request& req, httplib::Response& res){
+    svr.Get("/machines", [this](const httplib::Request&, httplib::Response& res){
 
         json out = json::array();
 
@@ -95,7 +95,7 @@ void HTTPServer::register_routes(){
 
             core_->issue_command(machine_id, command, reason, operator_id);
 
-            json res{
+            json resp{
                 {"status", "Command issued"},
                 {"machine_id", machine_id},
                 {"command", command},
@@ -103,7 +103,7 @@ void HTTPServer::register_routes(){
                 {"operator_id", operator_id}
             };
 
-            res.set_content(res.dump(), "application/json");
+            res.set_content(resp.dump(), "application/json");
         } 
         catch(const std::exception& e) {
             res.status = 400;
