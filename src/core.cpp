@@ -6,6 +6,22 @@
 #include <chrono>
 #include <thread>
 
+namespace {
+const char* state_to_command(Sim_state state) {
+    switch (state) {
+        case Sim_state::RUNNING:
+            return "start";
+        case Sim_state::IDLE:
+            return "stop";
+        case Sim_state::BREAKDOWN:
+            return "breakdown";
+        case Sim_state::SUSPENSION:
+            return "suspend";
+    }
+    return "unknown";
+}
+}
+
 // Lifecycle
 
 Core::Core() {
@@ -147,12 +163,8 @@ std::vector<MachineState> Core::get_all_machines() const {
 bool Core::issue_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id){
     if(mqtt_){
         mqtt_-> publish("PPTPL/edge/170X24024/" + machine_id + "/command", command, reason);
-        std::cout << "[Core] Issued command to " << machine_id << " Command: " << command << "Reason: " << reason << "Operator ID: " << operator_id << "\n";
+        std::cout << "[Core] Issued command to " << machine_id << " Command: " << command << " Reason: " << reason << " Operator ID: " << operator_id << "\n";
         return true;
-        
-        if(db_){
-            db_ -> log_command(machine_id, command, reason, operator_id);
-        }
     }
     std::cerr << "[Core] MQTT module not available. Cannot issue command.\n";
     return false;
@@ -162,12 +174,71 @@ bool Core::suspend_machine(const std::string& machine_id, const std::string& rea
     if(mqtt_){
         mqtt_ -> publish("PPTPL/edge/170X24024/" + machine_id + "/suspend", R"({"status":"suspended"})", reason);
         std::cout << "[Core] Machine : " << machine_id << " suspended. Reason : " << reason << "\n";    
-        
-        if(db_){
-            db_ -> log_suspension(machine_id, reason, start_hhmm, end_hhmm);
-        }  
+        (void)start_hhmm;
+        (void)end_hhmm;
+        return true;
     }
     std::cerr << "[Core] MQTT module not available. Cannot suspend machine.\n";
     return false;
+}
 
+void Core::register_pending_state_change(const std::string& request_id, const std::string& machine_id, Sim_state target_state, const std::string& reason, int operator_id) {
+    std::lock_guard<std::mutex> lock(pending_mtx_);
+    pending_state_changes_[request_id] = PendingStateChange{machine_id, target_state, reason, operator_id};
+}
+
+void Core::on_state_change_response(const std::string& request_id, bool accepted, std::optional<Sim_state> result_state, const std::string& message) {
+    PendingStateChange pending;
+    {
+        std::lock_guard<std::mutex> lock(pending_mtx_);
+        const auto it = pending_state_changes_.find(request_id);
+        if (it == pending_state_changes_.end()) {
+            std::cerr << "[Core] Unknown state change response request_id: " << request_id << "\n";
+            return;
+        }
+        pending = it->second;
+        pending_state_changes_.erase(it);
+    }
+
+    if (!accepted) {
+        std::cerr << "[Core] State change rejected for " << pending.machine_id
+                  << " request_id = " << request_id << " message = " << message << "\n";
+        return;
+    }
+
+    if (result_state.has_value()) {
+        std::lock_guard<std::mutex> lock(machine_mtx_);
+        auto it = machines_.find(pending.machine_id);
+        if (it != machines_.end()) {
+            it->second.reported_state = result_state.value();
+        }
+    }
+
+    if (db_) {
+        if (result_state.has_value() && result_state.value() == Sim_state::SUSPENSION) {
+            db_->log_suspension(pending.machine_id, pending.reason, std::nullopt, std::nullopt);
+        } else if (pending.operator_id >= 0) {
+            db_->log_command(pending.machine_id, state_to_command(pending.target_state), pending.reason, pending.operator_id);
+        }
+    }
+
+    std::cout << "[Core] Confirmed state change for " << pending.machine_id
+              << " request_id=" << request_id << " message=" << message << "\n";
+}
+
+void Core::on_breakdown_reason(const std::string& machine_id, const std::string& reason) {
+    std::optional<int> operator_id;
+    {
+        std::lock_guard<std::mutex> lock(machine_mtx_);
+        const auto it = machines_.find(machine_id);
+        if (it != machines_.end() && it->second.operator_id.has_value()) {
+            operator_id = static_cast<int>(it->second.operator_id.value());
+        }
+    }
+
+    if (!db_) {
+        return;
+    }
+
+    db_->log_breakdown(machine_id, reason, operator_id.value_or(-1));
 }

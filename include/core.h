@@ -53,6 +53,13 @@ struct MachineState{
         : machine_id(id){}
 };
 
+struct PendingStateChange {
+    std::string machine_id;
+    Sim_state target_state = Sim_state::IDLE;
+    std::string reason;
+    int operator_id = -1;
+};
+
 // Core Orchestrator
 
 class Core {
@@ -81,6 +88,10 @@ public:
 
     bool issue_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id);
     bool suspend_machine(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm);
+    
+    void register_pending_state_change(const std::string& request_id, const std::string& machine_id, Sim_state target_state, const std::string& reason, int operator_id);
+    void on_state_change_response(const std::string& request_id, bool accepted, std::optional<Sim_state> result_state, const std::string& message);
+    void on_breakdown_reason(const std::string& machine_id, const std::string& reason);
 
 
 private:
@@ -98,4 +109,7 @@ private:
     //Domain memory
     mutable std::mutex machine_mtx_;
     std::unordered_map<std::string, MachineState> machines_;
+
+    mutable std::mutex pending_mtx_;
+    std::unordered_map<std::string, PendingStateChange> pending_state_changes_;
 };

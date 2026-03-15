@@ -239,16 +239,29 @@ void MQTTManager::process_loop(){
             switch (classify_topic(topic)) {
                 case TopicKind::ConfigResponse: {
                     const std::string request_id = j.value("request_id", std::string{});
-                    const int state_enum = j.value("state_enum", -1);
+                    const int response_code = j.value("response", -1);
+                    const std::string remarks = j.value("remarks", std::string{});
                     std::cout << "[MQTT] Config response from: " << machine_id
                               << " Request ID: " << request_id
-                              << " State: " << state_enum << "\n";
+                              << " Response: " << response_code
+                              << " Remarks: " << remarks << "\n";
+                    if (core_) {
+                        core_->on_state_change_response(
+                            request_id,
+                            response_code == 0,
+                            std::nullopt,
+                            remarks
+                        );
+                    }
                     continue;
                 }
                 case TopicKind::BreakdownReason: {
                     const std::string reason = j.value("reason", std::string{});
                     std::cout << "[MQTT] Breakdown reason from: " << machine_id
                               << " Reason: " << reason << "\n";
+                    if (core_ && !reason.empty()) {
+                        core_->on_breakdown_reason(machine_id, reason);
+                    }
                     continue;
                 }
                 case TopicKind::Unknown:
