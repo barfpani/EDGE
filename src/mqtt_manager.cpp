@@ -11,6 +11,37 @@
 
 using json = nlohmann::json;
 
+namespace {
+enum class TopicKind {
+    Status,
+    ConfigResponse,
+    BreakdownReason,
+    Unknown,
+};
+
+std::string extract_topic_suffix(const std::string& topic) {
+    const auto pos = topic.rfind('/');
+    if (pos == std::string::npos || pos + 1 >= topic.size()) {
+        return {};
+    }
+    return topic.substr(pos + 1);
+}
+
+TopicKind classify_topic(const std::string& topic) {
+    const std::string suffix = extract_topic_suffix(topic);
+    if (suffix == "status") {
+        return TopicKind::Status;
+    }
+    if (suffix == "config_response") {
+        return TopicKind::ConfigResponse;
+    }
+    if (suffix == "breakdown_reason") {
+        return TopicKind::BreakdownReason;
+    }
+    return TopicKind::Unknown;
+}
+}
+
 //----------------- Callback Implementation -------------------
 class MQTTManager::Callback : public virtual mqtt::callback, public virtual mqtt::iaction_listener {
     public:
@@ -93,7 +124,8 @@ void MQTTManager::setup_subscriptions(){
         //clinet_.subscribe("factory/machine/+/telemetry", 1)->wait();      // <- These are for testing with the pre-loaded machines.
         //std::cout << "[MQTT] Subscribed to localtopics for testing \n";
 
-        client_.subscribe("PPTPL/edge/+/+/status", 1)->wait();                       // This is for the simulator.
+        client_.subscribe("PPTPL/edge/170X24024/HSE1/+", 1)->wait();
+        client_.subscribe("PPTPL/edge/170X24024/ASM1/+", 1)->wait();                       // This is for the simulator.
         std::cout << "[MQTT] Subscribed to EDGE simulator topics \n";
     }
     catch(const mqtt::exception& e){
@@ -203,7 +235,30 @@ void MQTTManager::process_loop(){
                 std::cerr << "[MQTT] Invalid topic: " << topic << "\n";
                 continue; // ignoring invalid topic
             }
-            std::cout << "[MQTT] Message from: " << machine_id << " Payload: " << payload << "\n";
+
+            switch (classify_topic(topic)) {
+                case TopicKind::ConfigResponse: {
+                    const std::string request_id = j.value("request_id", std::string{});
+                    const int state_enum = j.value("state_enum", -1);
+                    std::cout << "[MQTT] Config response from: " << machine_id
+                              << " Request ID: " << request_id
+                              << " State: " << state_enum << "\n";
+                    continue;
+                }
+                case TopicKind::BreakdownReason: {
+                    const std::string reason = j.value("reason", std::string{});
+                    std::cout << "[MQTT] Breakdown reason from: " << machine_id
+                              << " Reason: " << reason << "\n";
+                    continue;
+                }
+                case TopicKind::Unknown:
+                    std::cerr << "[MQTT] Ignoring unsupported topic: " << topic << "\n";
+                    continue;
+                case TopicKind::Status:
+                    break;
+            }
+
+            std::cout << "[MQTT] Status message from: " << machine_id << " Payload: " << payload << "\n";
 
             // (Simulator ENUM based) machine state extraction
             Sim_state state = Sim_state::IDLE;
@@ -347,7 +402,7 @@ void MQTTManager::publish(const std::string& topic, const std::string& payload, 
         auto msg = mqtt::make_message(topic, payload);
         msg->set_qos(1);
         client_.publish(msg);
-        std::cout << "[MQTT] Published to " << topic << "Reason: " << reason << ".\n";
+        std::cout << "[MQTT] Published to " << topic << " Reason: " << reason << ".\n";
     }
     catch(const mqtt::exception& e){
         std::cerr << "[MQTT] Publish error: " << e.what() << "\n";
