@@ -2,23 +2,34 @@
 #include "mqtt_manager.h"
 #include "telemetry_db.h"
 #include "http_server.h"
+#include <nlohmann/json.hpp>
 #include <iostream>
 #include <chrono>
 #include <thread>
+#include <atomic>
 
 namespace {
-const char* state_to_command(Sim_state state) {
-    switch (state) {
-        case Sim_state::RUNNING:
-            return "start";
-        case Sim_state::IDLE:
-            return "stop";
-        case Sim_state::BREAKDOWN:
-            return "breakdown";
-        case Sim_state::SUSPENSION:
-            return "suspend";
+using json = nlohmann::json;
+
+std::optional<Sim_state> command_to_target_state(const std::string& command) {
+    if (command == "start" || command == "resume") {
+        return Sim_state::RUNNING;
     }
-    return "unknown";
+    if (command == "stop") {
+        return Sim_state::IDLE;
+    }
+    if (command == "suspend") {
+        return Sim_state::SUSPENSION;
+    }
+    return std::nullopt;
+}
+
+std::string build_state_change_request_id() {
+    static std::atomic<uint64_t> sequence{0};
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()
+    ).count();
+    return "03CPP" + std::to_string(now_ms) + "_" + std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
 }
 }
 
@@ -123,14 +134,6 @@ void Core::on_machine_status(
     Sim_state new_state = m.reported_state;
 
     if(!first_seen && prev_state != new_state){
-        if(db_){
-            if(new_state == Sim_state::BREAKDOWN && operator_id.has_value()){
-                db_->log_breakdown(machine_id, "Machine entered breakdown", static_cast<int>(operator_id.value()));
-            } else if(new_state == Sim_state::SUSPENSION){
-                db_->log_suspension(machine_id, "Machine entered suspension", timestamp_ms, std::nullopt);
-            }
-        }
-
         std::cout << "[Core] State transition " << machine_id << " : "
                   << static_cast<int>(prev_state) << " -> " << static_cast<int>(new_state) << "\n";
     }
@@ -160,10 +163,89 @@ std::vector<MachineState> Core::get_all_machines() const {
     return all;
 }
 
+std::shared_ptr<PendingStateChange> Core::create_pending_state_change(
+    const std::string& request_id,
+    const std::string& machine_id,
+    Sim_state target_state,
+    const std::string& reason,
+    int operator_id
+) {
+    auto pending = std::make_shared<PendingStateChange>();
+    pending->machine_id = machine_id;
+    pending->target_state = target_state;
+    pending->reason = reason;
+    pending->operator_id = operator_id;
+
+    std::lock_guard<std::mutex> lock(pending_mtx_);
+    pending_state_changes_[request_id] = pending;
+    return pending;
+}
+
 bool Core::issue_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id){
+    const auto target_state = command_to_target_state(command);
+    if (!target_state.has_value()) {
+        std::cerr << "[Core] Unsupported command for state change: " << command << "\n";
+        return false;
+    }
+
     if(mqtt_){
-        mqtt_-> publish("PPTPL/edge/170X24024/" + machine_id + "/command", command, reason);
-        std::cout << "[Core] Issued command to " << machine_id << " Command: " << command << " Reason: " << reason << " Operator ID: " << operator_id << "\n";
+        const std::string request_id = build_state_change_request_id();
+        auto pending = create_pending_state_change(request_id, machine_id, target_state.value(), reason, operator_id);
+
+        json payload{
+            {"request_id", request_id},
+            {"state_enum", static_cast<int>(target_state.value())}
+        };
+
+        mqtt_->publish("PPTPL/edge/170X24024/" + machine_id + "/config_request", payload.dump(), reason);
+        std::cout << "[Core] Issued state change to " << machine_id
+                  << " Command: " << command
+                  << " Reason: " << reason
+                  << " Operator ID: " << operator_id
+                  << " Request ID: " << request_id << "\n";
+
+        std::unique_lock<std::mutex> wait_lock(pending->mutex);
+        const bool completed = pending->cv.wait_for(
+            wait_lock,
+            std::chrono::seconds(5),
+            [&]() { return pending->completed; }
+        );
+        wait_lock.unlock();
+
+        {
+            std::lock_guard<std::mutex> lock(pending_mtx_);
+            pending_state_changes_.erase(request_id);
+        }
+
+        if (!completed) {
+            std::cerr << "[Core] Timed out waiting for config response. Request ID: " << request_id << "\n";
+            return false;
+        }
+
+        if (!pending->accepted) {
+            std::cerr << "[Core] State change rejected for " << machine_id
+                      << " Request ID: " << request_id
+                      << " Message: " << pending->message << "\n";
+            return false;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(machine_mtx_);
+            auto it = machines_.find(machine_id);
+            if (it != machines_.end()) {
+                it->second.reported_state = pending->result_state.value_or(target_state.value());
+            }
+        }
+
+        if (db_) {
+            if (pending->result_state.value_or(target_state.value()) == Sim_state::SUSPENSION) {
+                db_->log_suspension(machine_id, reason, std::nullopt, std::nullopt);
+            }
+            if (operator_id >= 0) {
+                db_->log_command(machine_id, command, reason, operator_id);
+            }
+        }
+
         return true;
     }
     std::cerr << "[Core] MQTT module not available. Cannot issue command.\n";
@@ -171,24 +253,13 @@ bool Core::issue_command(const std::string& machine_id, const std::string& comma
 }
 
 bool Core::suspend_machine(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm){
-    if(mqtt_){
-        mqtt_ -> publish("PPTPL/edge/170X24024/" + machine_id + "/suspend", R"({"status":"suspended"})", reason);
-        std::cout << "[Core] Machine : " << machine_id << " suspended. Reason : " << reason << "\n";    
-        (void)start_hhmm;
-        (void)end_hhmm;
-        return true;
-    }
-    std::cerr << "[Core] MQTT module not available. Cannot suspend machine.\n";
-    return false;
-}
-
-void Core::register_pending_state_change(const std::string& request_id, const std::string& machine_id, Sim_state target_state, const std::string& reason, int operator_id) {
-    std::lock_guard<std::mutex> lock(pending_mtx_);
-    pending_state_changes_[request_id] = PendingStateChange{machine_id, target_state, reason, operator_id};
+    (void)start_hhmm;
+    (void)end_hhmm;
+    return issue_command(machine_id, "suspend", reason, -1);
 }
 
 void Core::on_state_change_response(const std::string& request_id, bool accepted, std::optional<Sim_state> result_state, const std::string& message) {
-    PendingStateChange pending;
+    std::shared_ptr<PendingStateChange> pending;
     {
         std::lock_guard<std::mutex> lock(pending_mtx_);
         const auto it = pending_state_changes_.find(request_id);
@@ -197,33 +268,16 @@ void Core::on_state_change_response(const std::string& request_id, bool accepted
             return;
         }
         pending = it->second;
-        pending_state_changes_.erase(it);
     }
 
-    if (!accepted) {
-        std::cerr << "[Core] State change rejected for " << pending.machine_id
-                  << " request_id = " << request_id << " message = " << message << "\n";
-        return;
+    {
+        std::lock_guard<std::mutex> wait_lock(pending->mutex);
+        pending->completed = true;
+        pending->accepted = accepted;
+        pending->message = message;
+        pending->result_state = result_state.has_value() ? result_state : std::optional<Sim_state>(pending->target_state);
     }
-
-    if (result_state.has_value()) {
-        std::lock_guard<std::mutex> lock(machine_mtx_);
-        auto it = machines_.find(pending.machine_id);
-        if (it != machines_.end()) {
-            it->second.reported_state = result_state.value();
-        }
-    }
-
-    if (db_) {
-        if (result_state.has_value() && result_state.value() == Sim_state::SUSPENSION) {
-            db_->log_suspension(pending.machine_id, pending.reason, std::nullopt, std::nullopt);
-        } else if (pending.operator_id >= 0) {
-            db_->log_command(pending.machine_id, state_to_command(pending.target_state), pending.reason, pending.operator_id);
-        }
-    }
-
-    std::cout << "[Core] Confirmed state change for " << pending.machine_id
-              << " request_id=" << request_id << " message=" << message << "\n";
+    pending->cv.notify_all();
 }
 
 void Core::on_breakdown_reason(const std::string& machine_id, const std::string& reason) {
@@ -240,5 +294,7 @@ void Core::on_breakdown_reason(const std::string& machine_id, const std::string&
         return;
     }
 
-    db_->log_breakdown(machine_id, reason, operator_id.value_or(-1));
+    if (operator_id.has_value()) {
+        db_->log_breakdown(machine_id, reason, operator_id.value());
+    }
 }

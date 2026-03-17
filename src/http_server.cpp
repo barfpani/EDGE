@@ -5,6 +5,13 @@
 
 using json = nlohmann::json;
 
+namespace {
+bool machine_exists(Core* core, const std::string& machine_id) {
+    MachineState machine(machine_id);
+    return core && core->get_machine_state(machine_id, machine);
+}
+}
+
 HTTPServer::HTTPServer(Core* core)
     :core_(core), running_(false) {}
 
@@ -81,7 +88,7 @@ void HTTPServer::register_routes(){
 
             auto j = json::parse(req.body);
 
-            if(!j.contains("machine_id") || !j.contains("actions")){
+            if(!j.contains("machine_id") || !j.contains("command")){
                 res.status = 400;
                 res.set_content(R"({"error":"missing machine_id or command"})", "application/json");
                 return;
@@ -93,7 +100,17 @@ void HTTPServer::register_routes(){
             std::string reason = j.value("reason", "No reason provided");
             int operator_id = j.value("operator_id", -1);
 
-            core_->issue_command(machine_id, command, reason, operator_id);
+            if(!machine_exists(core_, machine_id)){
+                res.status = 404;
+                res.set_content(R"({"error":"Machine not found"})", "application/json");
+                return;
+            }
+
+            if(!core_->issue_command(machine_id, command, reason, operator_id)){
+                res.status = 502;
+                res.set_content(R"({"error":"Failed to dispatch command"})", "application/json");
+                return;
+            }
 
             json resp{
                 {"status", "Command issued"},
@@ -126,7 +143,17 @@ void HTTPServer::register_routes(){
                 reason = j.value("reason", reason);
             }
 
-            core_->suspend_machine(machine_id, reason, std::nullopt, std::nullopt);
+            if(!machine_exists(core_, machine_id)){
+                res.status = 404;
+                res.set_content(R"({"error":"Machine not found"})", "application/json");
+                return;
+            }
+
+            if(!core_->suspend_machine(machine_id, reason, std::nullopt, std::nullopt)){
+                res.status = 502;
+                res.set_content(R"({"error":"Failed to dispatch suspension request"})", "application/json");
+                return;
+            }
             
             res.set_content(R"({"status":"Machine suspended"})", "application/json");
         }

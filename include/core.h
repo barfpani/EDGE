@@ -4,6 +4,7 @@
 #include <string>
 #include <unordered_map>
 #include <mutex>
+#include <condition_variable>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -58,6 +59,12 @@ struct PendingStateChange {
     Sim_state target_state = Sim_state::IDLE;
     std::string reason;
     int operator_id = -1;
+    bool completed = false;
+    bool accepted = false;
+    std::string message;
+    std::optional<Sim_state> result_state;
+    std::mutex mutex; 
+    std::condition_variable cv;
 };
 
 // Core Orchestrator
@@ -89,7 +96,6 @@ public:
     bool issue_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id);
     bool suspend_machine(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm);
     
-    void register_pending_state_change(const std::string& request_id, const std::string& machine_id, Sim_state target_state, const std::string& reason, int operator_id);
     void on_state_change_response(const std::string& request_id, bool accepted, std::optional<Sim_state> result_state, const std::string& message);
     void on_breakdown_reason(const std::string& machine_id, const std::string& reason);
 
@@ -99,6 +105,13 @@ private:
     // Machine registry
     MachineState& get_or_create_machine(
         const std::string& machine_id
+    );
+    std::shared_ptr<PendingStateChange> create_pending_state_change(
+        const std::string& request_id,
+        const std::string& machine_id,
+        Sim_state target_state,
+        const std::string& reason,
+        int operator_id
     );
 
     // Owned modules
@@ -111,5 +124,5 @@ private:
     std::unordered_map<std::string, MachineState> machines_;
 
     mutable std::mutex pending_mtx_;
-    std::unordered_map<std::string, PendingStateChange> pending_state_changes_;
+    std::unordered_map<std::string, std::shared_ptr<PendingStateChange>> pending_state_changes_;
 };
