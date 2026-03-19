@@ -149,7 +149,7 @@ void HTTPServer::register_routes(){
                 return;
             }
 
-            if(!core_->suspend_machine(machine_id, reason, std::nullopt, std::nullopt)){
+            if(!core_->suspend_machine(machine_id, reason)){
                 res.status = 502;
                 res.set_content(R"({"error":"Failed to dispatch suspension request"})", "application/json");
                 return;
