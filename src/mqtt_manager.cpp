@@ -124,8 +124,13 @@ void MQTTManager::setup_subscriptions(){
         //clinet_.subscribe("factory/machine/+/telemetry", 1)->wait();      // <- These are for testing with the pre-loaded machines.
         //std::cout << "[MQTT] Subscribed to localtopics for testing \n";
 
-        client_.subscribe("PPTPL/edge/170X24024/HSE1/+", 1)->wait();
-        client_.subscribe("PPTPL/edge/170X24024/ASM1/+", 1)->wait();                       // This is for the simulator.
+
+        client_.subscribe("PPTPL/edge/170X24024/+/status", 1)->wait();
+        client_.subscribe("PPTPL/edge/170X24024/+/config_response", 1)->wait();
+        client_.subscribe("PPTPL/edge/170X24024/+/breakdown_reason", 1)->wait();
+
+        // client_.subscribe("PPTPL/edge/170X24024/HSE1/+", 1)->wait();
+        // client_.subscribe("PPTPL/edge/170X24024/ASM1/+", 1)->wait();                       // This is for the simulator.
         std::cout << "[MQTT] Subscribed to EDGE simulator topics \n";
     }
     catch(const mqtt::exception& e){
