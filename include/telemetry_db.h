@@ -38,7 +38,8 @@ public:
 
     // Historical / Event Logging
 
-    void log_suspension(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm);
+    bool put_suspension(const std::string& machine_id, const std::string& reason);
+    bool pull_suspension(const std::string& machine_id);
     void log_breakdown(const std::string& machine_id, const std::string& reason, int operator_id);
     void log_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id);
 
@@ -48,6 +49,7 @@ private:
     void init_schema();
     bool prepare_statements();
     void finalize_statements();
+    bool has_open_suspension_locked(const std::string& machine_id);
 
     sqlite3* db_ = nullptr;
     std::mutex db_mtx_;                 // protects sqlite and statement usage
@@ -62,6 +64,7 @@ private:
     sqlite3_stmt* stmt_insert_operation_ = nullptr;
     sqlite3_stmt* stmt_link_product_operation_ = nullptr;
     sqlite3_stmt* stmt_insert_suspension_ = nullptr;
+    sqlite3_stmt* stmt_pull_suspension_ = nullptr;
 
     // Historical logging statements.
     sqlite3_stmt* stmt_insert_breakdown_ = nullptr;
