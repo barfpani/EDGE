@@ -115,7 +115,7 @@ void Core::on_machine_status(
         m.seen = true;
 
         if(db_){
-            std::string controller_id = "Unknown";
+            std::string controller_id = "170X24024";
             db_->insert_machine(machine_id, controller_id);
         }
     }
@@ -188,6 +188,15 @@ bool Core::issue_command(const std::string& machine_id, const std::string& comma
         return false;
     }
 
+    Sim_state previous_state = Sim_state::IDLE;
+    {
+        std::lock_guard<std::mutex> lock(machine_mtx_);
+        const auto it = machines_.find(machine_id);
+        if (it != machines_.end()) {
+            previous_state = it->second.reported_state;
+        }
+    }
+
     if(mqtt_){
         const std::string request_id = build_state_change_request_id();
         auto pending = create_pending_state_change(request_id, machine_id, target_state.value(), reason, operator_id);
@@ -229,17 +238,21 @@ bool Core::issue_command(const std::string& machine_id, const std::string& comma
             return false;
         }
 
+        const Sim_state confirmed_state = pending->result_state.value_or(target_state.value());
+
         {
             std::lock_guard<std::mutex> lock(machine_mtx_);
             auto it = machines_.find(machine_id);
             if (it != machines_.end()) {
-                it->second.reported_state = pending->result_state.value_or(target_state.value());
+                it->second.reported_state = confirmed_state;
             }
         }
 
         if (db_) {
-            if (pending->result_state.value_or(target_state.value()) == Sim_state::SUSPENSION) {
-                db_->log_suspension(machine_id, reason, std::nullopt, std::nullopt);
+            if (confirmed_state == Sim_state::SUSPENSION) {
+                db_->put_suspension(machine_id, reason);
+            } else if (previous_state == Sim_state::SUSPENSION) {
+                db_->pull_suspension(machine_id);
             }
             if (operator_id >= 0) {
                 db_->log_command(machine_id, command, reason, operator_id);
@@ -252,9 +265,7 @@ bool Core::issue_command(const std::string& machine_id, const std::string& comma
     return false;
 }
 
-bool Core::suspend_machine(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm){
-    (void)start_hhmm;
-    (void)end_hhmm;
+bool Core::suspend_machine(const std::string& machine_id, const std::string& reason){
     return issue_command(machine_id, "suspend", reason, -1);
 }
 
@@ -293,6 +304,8 @@ void Core::on_breakdown_reason(const std::string& machine_id, const std::string&
     if (!db_) {
         return;
     }
+
+    db_->pull_suspension(machine_id);
 
     if (operator_id.has_value()) {
         db_->log_breakdown(machine_id, reason, operator_id.value());
