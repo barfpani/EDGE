@@ -94,7 +94,7 @@ public:
     std::vector<MachineState> get_all_machines() const;
 
     bool issue_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id);
-    bool suspend_machine(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm);
+    bool suspend_machine(const std::string& machine_id, const std::string& reason);
     
     void on_state_change_response(const std::string& request_id, bool accepted, std::optional<Sim_state> result_state, const std::string& message);
     void on_breakdown_reason(const std::string& machine_id, const std::string& reason);
