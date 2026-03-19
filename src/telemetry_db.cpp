@@ -5,8 +5,49 @@
 
 using namespace std::chrono;
 
-static long now_epoch() {
-    return static_cast<long>(duration_cast<seconds>(system_clock::now().time_since_epoch()).count());
+namespace {
+long long now_epoch() {
+    return duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+}
+
+long long now_epoch_ms() {
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+bool table_has_column(sqlite3* db, const char* table, const char* column) {
+    std::string sql = "PRAGMA table_info(" + std::string(table) + ");";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+
+    bool found = false;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char* name = sqlite3_column_text(stmt, 1);
+        if (name != nullptr && std::string(reinterpret_cast<const char*>(name)) == column) {
+            found = true;
+            break;
+        }
+    }
+
+    sqlite3_finalize(stmt);
+    return found;
+}
+
+void rename_column_if_present(sqlite3* db, const char* table, const char* from, const char* to) {
+    if (!table_has_column(db, table, from) || table_has_column(db, table, to)) {
+        return;
+    }
+
+    std::string sql = "ALTER TABLE " + std::string(table) +
+                      " RENAME COLUMN " + from + " TO " + to + ";";
+    char* err = nullptr;
+    if (sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &err) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] Column rename failed for " << table << "." << from
+                  << ": " << (err ? err : "unknown error") << "\n";
+        sqlite3_free(err);
+    }
+}
 }
 
 TelemetryDB::TelemetryDB(const std::string& db_path) {
@@ -86,16 +127,16 @@ void TelemetryDB::init_schema() {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             machine_id TEXT NOT NULL,
             reason TEXT,
-            start_hhmm INTEGER NOT NULL,
-            end_hhmm INTEGER,
+            start_ts_ms INTEGER NOT NULL,
+            end_ts_ms INTEGER,
             FOREIGN KEY(machine_id) REFERENCES machine_st(id)
         );
         CREATE TABLE IF NOT EXISTS commands (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             machine_id TEXT NOT NULL,
             command TEXT NOT NULL,
-            reason TEXT,
             operator_id INTEGER NOT NULL,
+            reason TEXT,
             timestamp INTEGER NOT NULL,
             FOREIGN KEY (operator_id) REFERENCES operator_st(id),
             FOREIGN KEY(machine_id) REFERENCES machine_st(id)
@@ -115,6 +156,17 @@ void TelemetryDB::init_schema() {
     std::lock_guard<std::mutex> lk(db_mtx_);
     if (sqlite3_exec(db_, sql, nullptr, nullptr, &err) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] Schema creation failed: " << err << "\n";
+        sqlite3_free(err);
+    }
+
+    rename_column_if_present(db_, "suspension_st", "start_hhmm", "start_ts_ms");
+    rename_column_if_present(db_, "suspension_st", "end_hhmm", "end_ts_ms");
+
+    const char* index_sql =
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_open_suspension_machine "
+        "ON suspension_st(machine_id) WHERE end_ts_ms IS NULL;";
+    if (sqlite3_exec(db_, index_sql, nullptr, nullptr, &err) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] Suspension index creation failed: " << err << "\n";
         sqlite3_free(err);
     }
 }
@@ -176,11 +228,19 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
     
-    const char* insert_suspension_sql = "INSERT INTO suspension_st (machine_id, reason, start_hhmm, end_hhmm) VALUES (?, ?, ?, ?);";
+    const char* insert_suspension_sql =
+        "INSERT INTO suspension_st (machine_id, reason, start_ts_ms, end_ts_ms) VALUES (?, ?, ?, ?);";
     if(sqlite3_prepare_v2(db_, insert_suspension_sql, -1, &stmt_insert_suspension_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_suspension failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
-    } 
+    }
+
+    const char* pull_suspension_sql =
+        "UPDATE suspension_st SET end_ts_ms = ? WHERE machine_id = ? AND end_ts_ms IS NULL;";
+    if(sqlite3_prepare_v2(db_, pull_suspension_sql, -1, &stmt_pull_suspension_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare pull_suspension failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
     
     return true;
 }
@@ -196,6 +256,7 @@ void TelemetryDB::finalize_statements() {
     if (stmt_insert_operation_) { sqlite3_finalize(stmt_insert_operation_); stmt_insert_operation_ = nullptr; }
     if (stmt_link_product_operation_) { sqlite3_finalize(stmt_link_product_operation_); stmt_link_product_operation_ = nullptr; }
     if (stmt_insert_suspension_) { sqlite3_finalize(stmt_insert_suspension_); stmt_insert_suspension_ = nullptr; }
+    if (stmt_pull_suspension_) { sqlite3_finalize(stmt_pull_suspension_); stmt_pull_suspension_ = nullptr; }
 }
 
 // Static data operations (Controllers, Machines, Operators, Products, Operations, Product-Operation mapping)
@@ -388,23 +449,66 @@ bool TelemetryDB::link_product_operation(int product_id, int operation_id){
 
 
 // ---------------- HISTORICAL LOGGING ----------------
-void TelemetryDB::log_suspension(const std::string& machine_id, const std::string& reason, std::optional<uint64_t> start_hhmm, std::optional<uint64_t> end_hhmm){
-    if(!db_ || !stmt_insert_suspension_) return;
+bool TelemetryDB::has_open_suspension_locked(const std::string& machine_id) {
+    const char* sql = "SELECT 1 FROM suspension_st WHERE machine_id = ? AND end_ts_ms IS NULL LIMIT 1;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare open suspension lookup failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    sqlite3_bind_text(stmt, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
+    const bool exists = (sqlite3_step(stmt) == SQLITE_ROW);
+    sqlite3_finalize(stmt);
+    return exists;
+}
+
+bool TelemetryDB::put_suspension(const std::string& machine_id, const std::string& reason){
+    if(!db_ || !stmt_insert_suspension_) return false;
     std::lock_guard<std::mutex> lk(db_mtx_);
+
+    if (has_open_suspension_locked(machine_id)) {
+        std::cerr << "[TelemetryDB] put_suspension rejected: machine already suspended: "
+                  << machine_id << "\n";
+        return false;
+    }
+
     sqlite3_reset(stmt_insert_suspension_);
+    sqlite3_clear_bindings(stmt_insert_suspension_);
     sqlite3_bind_text(stmt_insert_suspension_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_suspension_, 2, reason.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt_insert_suspension_, 3, now_epoch_ms());
+    sqlite3_bind_null(stmt_insert_suspension_, 4);
 
-    if(start_hhmm.has_value()){
-        sqlite3_bind_int64(stmt_insert_suspension_, 3, start_hhmm.value());
-    }
-    if(end_hhmm.has_value()){
-        sqlite3_bind_int64(stmt_insert_suspension_, 4, end_hhmm.value());
-    }
-    if (sqlite3_step(stmt_insert_suspension_) != SQLITE_DONE) {
-        std::cerr << "[TelemetryDB] log_suspension failed: " << sqlite3_errmsg(db_) << "\n";
+    const bool ok = (sqlite3_step(stmt_insert_suspension_) == SQLITE_DONE);
+    if (!ok) {
+        std::cerr << "[TelemetryDB] put_suspension failed: " << sqlite3_errmsg(db_) << "\n";
     }
     sqlite3_reset(stmt_insert_suspension_);
+    sqlite3_clear_bindings(stmt_insert_suspension_);
+    return ok;
+}
+
+bool TelemetryDB::pull_suspension(const std::string& machine_id){
+    if(!db_ || !stmt_pull_suspension_) return false;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    if (!has_open_suspension_locked(machine_id)) {
+        return false;
+    }
+
+    sqlite3_reset(stmt_pull_suspension_);
+    sqlite3_clear_bindings(stmt_pull_suspension_);
+    sqlite3_bind_int64(stmt_pull_suspension_, 1, now_epoch_ms());
+    sqlite3_bind_text(stmt_pull_suspension_, 2, machine_id.c_str(), -1, SQLITE_TRANSIENT);
+
+    const bool ok = (sqlite3_step(stmt_pull_suspension_) == SQLITE_DONE && sqlite3_changes(db_) > 0);
+    if (!ok) {
+        std::cerr << "[TelemetryDB] pull_suspension failed: " << sqlite3_errmsg(db_) << "\n";
+    }
+    sqlite3_reset(stmt_pull_suspension_);
+    sqlite3_clear_bindings(stmt_pull_suspension_);
+    return ok;
 }
 
 void TelemetryDB::log_breakdown(const std::string& machine_id, const std::string& reason, int operator_id) {
@@ -426,62 +530,62 @@ void TelemetryDB::log_command(const std::string& machine_id, const std::string& 
     if (!db_ || !stmt_insert_command_) return;
     std::lock_guard<std::mutex> lk(db_mtx_);
     sqlite3_reset(stmt_insert_command_);
+    sqlite3_clear_bindings(stmt_insert_command_);
     sqlite3_bind_text(stmt_insert_command_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_command_, 2, command.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt_insert_command_, 3, reason.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt_insert_command_, 4, operator_id);
+    sqlite3_bind_int(stmt_insert_command_, 3, operator_id);
+    sqlite3_bind_text(stmt_insert_command_, 4, reason.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(stmt_insert_command_, 5, now_epoch());
     if (sqlite3_step(stmt_insert_command_) != SQLITE_DONE) {
         std::cerr << "[TelemetryDB] log_command failed: " << sqlite3_errmsg(db_) << "\n";
     }
     sqlite3_reset(stmt_insert_command_);
+    sqlite3_clear_bindings(stmt_insert_command_);
 }
 
+/* TO DO:-
 
-/* TO DO:- 
+Log_suspension api is failing because of the start_hhmm is not provided in the requests, They will be
+generated from server side (TelemetryDB) right before logging the suspension event. The end_hhmm is still
+going to be optional as the suspension can be ended by the operator or it can be ended by the system itself 
+(like in case of a breakdown).
+
+Change the schema (Persistent and runtime) again based on the payload, (Mainly the timestamp ones),
+it has last_config time, last_cycle_time and the last_update_time.
+
+(http side) Assigning the operation_id, product_d and operator_id to the machine in the outgoing
+curl requests. Bcz the machine won't start producing until they receive the product and operation details
+and the operator_id as well. This will be sent to "/config_request" topic and the respose will be received 
+at "/config_response" topic, and the core will update the runtime schema of the machine with these details, 
+and then the machine can start producing. This will also help us to log the commands and breakdowns with 
+the contextual information of which product, operation and operator was involved at the time of event.  
 
 
-Now the "log_command" api is used for logging the operator commands. The "log_event" api is used for logging the machine_events 
-such as breakdown and suspension, it is the entry point for both the machine events which will exist. The simulator sends the 
-status of the machine in ENUMS. So the enums can be mapped with the "Sim_state" ENUM Class inside the core.h file. 
+Figure out the HardDB and the simulator relatioship.
+Insert_machine prepared is using 3 and the table consist of 3 coloumns as well, but the insert_machine
+api is working with 2 parameters only. Either state the name of the machine, or remove the "name" coloumn
+fromt the "machine_st" schema.
 
 
-The "log_suspension" API is added to log the machine suspensions with reason and timestamps.
-After this API is fully integrated, we can re-route the old "log_event" calls for suspension events from
-"HTTPServer" and "MQTTManager" to this new API, which will allow us to have a more structured logging
-for suspensions and also to maintain the historical suspension data in a separate table for better analysis.
 
 
-(After these APIs are completed):- re-route the old "log_command" and "log_event" calls from 
-"HTTPServer" and "MQTTManager" to the new "Core" orchestrator,
-and then from "Core" to the DB. This way we can have a single point of entry
-for all machine status updates and commands, which will allow us to maintain a more
-consistent state and also to enrich the events with the optional contextual IDs when available.
-
-Type of EVENTS for a machine : Breakdown and Suspension. 
+Type of EVENTS for a machine : Breakdown and Suspension.
 
     Breakdown means the machine is down involuntarily due to some issue, and it needs maintenance.
     This is not predicted at all, and it is not in the control of the operator. It will be logged with
     it's own "log_breakdown" command, a specific table for storing the log is also implemented. It'll
-    also take the "operator_id" as one of it's parameters, so that we'll know which operator was 
-    responsible for the machine at the time of breakdown. The return log can be written in core as it 
-    is the single point of entry for all events and commands, and it can route the breakdown events 
+    also take the "operator_id" as one of it's parameters, so that we'll know which operator was
+    responsible for the machine at the time of breakdown. The return log can be written in core as it
+    is the single point of entry for all events and commands, and it can route the breakdown events
     to the "log_event" API with the appropriate parameters.
 
-    Suspension means the machine is intentionally stopped by the operator, maybe for a break, maybe the 
+    Suspension means the machine is intentionally stopped by the operator, maybe for a break, maybe the
     machine needs maintainance or maybe the operator just feels like it. The dedicated API for this event
     is already implemented.
 
     The "log_command" API can be used for logging the operator commands, such as "start", "stop", "suspend". etc.
-    This API can capture the command action and payload effectively, and we can also include the optional operator_id, 
-    if a command is issued by a specific operator. Similar to the log_event, the log_command can also be routed through 
-    the "Core" orchestrator, which will allow us to maintain a consistent logging mechanism for all commands and also to 
+    This API can capture the command action and payload effectively, and we can also include the optional operator_id,
+    if a command is issued by a specific operator. Similar to the log_event, the log_command can also be routed through
+    the "Core" orchestrator, which will allow us to maintain a consistent logging mechanism for all commands and also to
     enrich the commmand logs with the optional contextual IDs when available.
-
-    The http_server is the only component which is left from refactoring, It'll talk to the simulator for issuing the commands, 
-    and it'll also receive the machine events from the simulator. So we can re-route the command issuing part of the http_server
-    to use the "log_comman" API. the "command" post will be used for pulling the machine out of suspension or breakdown. And to 
-    put the machine into suspension? there's a dedicated API for that. 
-
-    Rn have to implement two new apis inside core which will be used by the http_server, "Issue_command" and "Suspend_machine".
- */
+*/
