@@ -34,6 +34,27 @@ bool table_has_column(sqlite3* db, const char* table, const char* column) {
     return found;
 }
 
+void add_column_if_missing(sqlite3* db, const char* table, const char* definition) {
+    std::string def = definition;
+    const auto first_space = def.find(' ');
+    if (first_space == std::string::npos) {
+        return;
+    }
+
+    const std::string column = def.substr(0, first_space);
+    if (table_has_column(db, table, column.c_str())) {
+        return;
+    }
+
+    std::string sql = "ALTER TABLE " + std::string(table) + " ADD COLUMN " + def + ";";
+    char* err = nullptr;
+    if (sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &err) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] Column add failed for " << table << "." << column
+                  << ": " << (err ? err : "unknown error") << "\n";
+        sqlite3_free(err);
+    }
+}
+
 void rename_column_if_present(sqlite3* db, const char* table, const char* from, const char* to) {
     if (!table_has_column(db, table, from) || table_has_column(db, table, to)) {
         return;
@@ -97,17 +118,21 @@ void TelemetryDB::init_schema() {
         CREATE TABLE IF NOT EXISTS machine_st (
             id TEXT PRIMARY KEY,
             controller_id TEXT NOT NULL,
-            name TEXT NOT NULL,
+            name TEXT,
+            serial TEXT,
+            created_ts_ms INTEGER,
             FOREIGN KEY(controller_id) REFERENCES controller_st(id)
         );
         CREATE TABLE IF NOT EXISTS operator_st (
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
+            serial TEXT,
             created_ts_ms INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS product_st (
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
+            serial TEXT,
             customer_id TEXT,
             created_ts_ms INTEGER NOT NULL,
             FOREIGN KEY(customer_id) REFERENCES customer_st(id)
@@ -119,9 +144,24 @@ void TelemetryDB::init_schema() {
         CREATE TABLE IF NOT EXISTS product_operation_st (
             product_id INTEGER NOT NULL,
             operation_id INTEGER NOT NULL,
+            cycle_time_ms INTEGER,
+            breakdown_time_ms INTEGER,
             PRIMARY KEY(product_id, operation_id),
             FOREIGN KEY(product_id) REFERENCES product_st(id),
             FOREIGN KEY(operation_id) REFERENCES operation_st(id)
+        );
+        CREATE TABLE IF NOT EXISTS suspension_plan_st (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            start_hhmm INTEGER NOT NULL,
+            end_hhmm INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS suspension_plan_machine_st (
+            suspension_plan_id INTEGER NOT NULL,
+            machine_id TEXT NOT NULL,
+            PRIMARY KEY(suspension_plan_id, machine_id),
+            FOREIGN KEY(suspension_plan_id) REFERENCES suspension_plan_st(id),
+            FOREIGN KEY(machine_id) REFERENCES machine_st(id)
         );
         CREATE TABLE IF NOT EXISTS suspension_st (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -150,6 +190,20 @@ void TelemetryDB::init_schema() {
             FOREIGN KEY(machine_id) REFERENCES machine_st(id),
             FOREIGN KEY(operator_id) REFERENCES operator_st(id)
         );
+        CREATE TABLE IF NOT EXISTS rejection_st (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            machine_id TEXT NOT NULL,
+            operator_id INTEGER,
+            product_id INTEGER,
+            operation_id INTEGER,
+            production_count INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            rejection_ts_ms INTEGER NOT NULL,
+            FOREIGN KEY(machine_id) REFERENCES machine_st(id),
+            FOREIGN KEY(operator_id) REFERENCES operator_st(id),
+            FOREIGN KEY(product_id) REFERENCES product_st(id),
+            FOREIGN KEY(operation_id) REFERENCES operation_st(id)
+        );
     )sql";
 
     char* err = nullptr;
@@ -161,12 +215,30 @@ void TelemetryDB::init_schema() {
 
     rename_column_if_present(db_, "suspension_st", "start_hhmm", "start_ts_ms");
     rename_column_if_present(db_, "suspension_st", "end_hhmm", "end_ts_ms");
+    add_column_if_missing(db_, "machine_st", "name TEXT");
+    add_column_if_missing(db_, "machine_st", "serial TEXT");
+    add_column_if_missing(db_, "machine_st", "created_ts_ms INTEGER");
+    add_column_if_missing(db_, "operator_st", "serial TEXT");
+    add_column_if_missing(db_, "product_st", "serial TEXT");
+    add_column_if_missing(db_, "product_operation_st", "cycle_time_ms INTEGER");
+    add_column_if_missing(db_, "product_operation_st", "breakdown_time_ms INTEGER");
 
     const char* index_sql =
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_open_suspension_machine "
         "ON suspension_st(machine_id) WHERE end_ts_ms IS NULL;";
     if (sqlite3_exec(db_, index_sql, nullptr, nullptr, &err) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] Suspension index creation failed: " << err << "\n";
+        sqlite3_free(err);
+    }
+
+    const char* serial_indexes_sql = R"sql(
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_controller_serial ON controller_st(serial);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_machine_serial ON machine_st(serial) WHERE serial IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_operator_serial ON operator_st(serial) WHERE serial IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_product_serial ON product_st(serial) WHERE serial IS NOT NULL;
+    )sql";
+    if (sqlite3_exec(db_, serial_indexes_sql, nullptr, nullptr, &err) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] Serial index creation failed: " << err << "\n";
         sqlite3_free(err);
     }
 }
@@ -190,6 +262,14 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
+    const char* insert_rejection_sql =
+        "INSERT INTO rejection_st (machine_id, operator_id, product_id, operation_id, production_count, reason, rejection_ts_ms) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?);";
+    if (sqlite3_prepare_v2(db_, insert_rejection_sql, -1, &stmt_insert_rejection_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare insert_rejection failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
     // New statements for static data (controllers, machines, operators, products, operations, link_product_operation and suspension)
 
     const char* insert_controller_sql = "INSERT INTO controller_st (id, name, serial, created_ts_ms) VALUES (?, ?, ?, ?);";
@@ -198,7 +278,7 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
-    const char* insert_machine_sql = "INSERT INTO machine_st (id, controller_id, name) VALUES (?, ?, ?);";
+    const char* insert_machine_sql = "INSERT INTO machine_st (id, controller_id) VALUES (?, ?);";
     if(sqlite3_prepare_v2(db_, insert_machine_sql, -1, &stmt_insert_machine_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_machine failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
@@ -249,6 +329,7 @@ void TelemetryDB::finalize_statements() {
     std::lock_guard<std::mutex> lk(db_mtx_);
     if (stmt_insert_breakdown_) { sqlite3_finalize(stmt_insert_breakdown_); stmt_insert_breakdown_ = nullptr; }
     if (stmt_insert_command_) { sqlite3_finalize(stmt_insert_command_); stmt_insert_command_ = nullptr; }
+    if (stmt_insert_rejection_) { sqlite3_finalize(stmt_insert_rejection_); stmt_insert_rejection_ = nullptr; }
     if (stmt_insert_controller_) { sqlite3_finalize(stmt_insert_controller_); stmt_insert_controller_ = nullptr; }
     if (stmt_insert_machine_) { sqlite3_finalize(stmt_insert_machine_); stmt_insert_machine_ = nullptr; }
     if (stmt_insert_operator_) { sqlite3_finalize(stmt_insert_operator_); stmt_insert_operator_ = nullptr; }
@@ -527,6 +608,7 @@ void TelemetryDB::log_breakdown(const std::string& machine_id, const std::string
 
 
 void TelemetryDB::log_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id) {
+    
     if (!db_ || !stmt_insert_command_) return;
     std::lock_guard<std::mutex> lk(db_mtx_);
     sqlite3_reset(stmt_insert_command_);
@@ -543,28 +625,47 @@ void TelemetryDB::log_command(const std::string& machine_id, const std::string& 
     sqlite3_clear_bindings(stmt_insert_command_);
 }
 
+void TelemetryDB::log_rejection(const std::string& machine_id, int operator_id, std::optional<int> product_id, std::optional<int> operation_id, uint64_t production_count, const std::string& reason, uint64_t rejection_ts_ms) {
+
+    if (!db_ || !stmt_insert_rejection_) return;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+    sqlite3_reset(stmt_insert_rejection_);
+    sqlite3_clear_bindings(stmt_insert_rejection_);
+
+    sqlite3_bind_text(stmt_insert_rejection_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt_insert_rejection_, 2, operator_id);
+
+    if (product_id.has_value()) sqlite3_bind_int(stmt_insert_rejection_, 3, product_id.value());
+    else sqlite3_bind_null(stmt_insert_rejection_, 3);
+
+    if (operation_id.has_value()) sqlite3_bind_int(stmt_insert_rejection_, 4, operation_id.value());
+    else sqlite3_bind_null(stmt_insert_rejection_, 4);
+
+    sqlite3_bind_int64(stmt_insert_rejection_, 5, static_cast<sqlite3_int64>(production_count));
+    sqlite3_bind_text(stmt_insert_rejection_, 6, reason.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt_insert_rejection_, 7, static_cast<sqlite3_int64>(rejection_ts_ms));
+
+    if (sqlite3_step(stmt_insert_rejection_) != SQLITE_DONE) {
+        std::cerr << "[TelemetryDB] log_rejection failed: " << sqlite3_errmsg(db_) << "\n";
+    }
+    sqlite3_reset(stmt_insert_rejection_);
+    sqlite3_clear_bindings(stmt_insert_rejection_);
+}
+
 /* TO DO:-
-
-Log_suspension api is failing because of the start_hhmm is not provided in the requests, They will be
-generated from server side (TelemetryDB) right before logging the suspension event. The end_hhmm is still
-going to be optional as the suspension can be ended by the operator or it can be ended by the system itself 
-(like in case of a breakdown).
-
-Change the schema (Persistent and runtime) again based on the payload, (Mainly the timestamp ones),
-it has last_config time, last_cycle_time and the last_update_time.
 
 (http side) Assigning the operation_id, product_d and operator_id to the machine in the outgoing
 curl requests. Bcz the machine won't start producing until they receive the product and operation details
 and the operator_id as well. This will be sent to "/config_request" topic and the respose will be received 
 at "/config_response" topic, and the core will update the runtime schema of the machine with these details, 
 and then the machine can start producing. This will also help us to log the commands and breakdowns with 
-the contextual information of which product, operation and operator was involved at the time of event.  
+the contextual information of which product, operation and operator was involved at the time of event.
 
+Fix "log_command" and "put_suspension" foreign key errors
 
-Figure out the HardDB and the simulator relatioship.
 Insert_machine prepared is using 3 and the table consist of 3 coloumns as well, but the insert_machine
 api is working with 2 parameters only. Either state the name of the machine, or remove the "name" coloumn
-fromt the "machine_st" schema.
+from the "machine_st" schema.
 
 
 
