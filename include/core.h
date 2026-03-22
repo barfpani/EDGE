@@ -24,11 +24,28 @@ enum class Sim_state : uint8_t {
     SUSPENSION   = 3
 };
 
+struct ControllerMeta {
+    std::string controller_id;
+    std::string name;
+    std::string serial;
+};
+
+struct MachineMeta {
+    std::string machine_id;
+    std::string name;
+    std::string serial;
+    std::string controller_id;
+};
+
 //Machine runtime state
 struct MachineState{
 
     // Identity
     std::string machine_id;
+    std::string machine_serial;
+    std::string machine_name;
+    std::string controller_id;
+    std::string controller_serial;
 
     // Telemetry (Last-known, partial updates allowed here)
     uint64_t production_count = 0;
@@ -50,8 +67,10 @@ struct MachineState{
     bool producing = false;      // Derived from payload overtime. (Not a raw payload field).
 
     // Construction
-    explicit MachineState(const std::string& id)
-        : machine_id(id){}
+    MachineState() = default;
+    explicit MachineState(const std::string& machine_ref)
+        : machine_id(machine_ref),
+          machine_serial(machine_ref) {}
 };
 
 struct PendingStateChange {
@@ -94,7 +113,7 @@ public:
     std::vector<MachineState> get_all_machines() const;
 
     bool issue_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id);
-    bool suspend_machine(const std::string& machine_id, const std::string& reason);
+    bool suspend_machine(const std::string& machine_id, const std::string& reason, int operator_id);
     
     void on_state_change_response(const std::string& request_id, bool accepted, std::optional<Sim_state> result_state, const std::string& message);
     void on_breakdown_reason(const std::string& machine_id, const std::string& reason);
@@ -102,9 +121,13 @@ public:
 
 private:
 
+    void bootstrap_metadata();
+    std::optional<MachineMeta> resolve_machine_meta(const std::string& machine_ref) const;
+    std::optional<ControllerMeta> resolve_controller_meta(const std::string& controller_id) const;
+
     // Machine registry
     MachineState& get_or_create_machine(
-        const std::string& machine_id
+        const MachineMeta& meta
     );
     std::shared_ptr<PendingStateChange> create_pending_state_change(
         const std::string& request_id,
@@ -122,6 +145,12 @@ private:
     //Domain memory
     mutable std::mutex machine_mtx_;
     std::unordered_map<std::string, MachineState> machines_;
+
+    mutable std::mutex meta_mtx_;
+    std::unordered_map<std::string, ControllerMeta> controllers_by_id_;
+    std::unordered_map<std::string, std::string> controller_id_by_serial_;
+    std::unordered_map<std::string, MachineMeta> machines_by_id_;
+    std::unordered_map<std::string, std::string> machine_id_by_serial_;
 
     mutable std::mutex pending_mtx_;
     std::unordered_map<std::string, std::shared_ptr<PendingStateChange>> pending_state_changes_;
