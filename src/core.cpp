@@ -45,14 +45,16 @@ Core::~Core() {
 
 bool Core::init() {
     db_ = std::make_unique<TelemetryDB>("telemetry.db");
-
+    bootstrap_metadata();
+    
+    //starting HTTP server
+    http_ = std::make_unique<HTTPServer>(this);
+    http_-> start(8080);
+    
     //starting the MQTT
     mqtt_ = std::make_unique<MQTTManager>(this, db_.get());
     mqtt_ -> start();
 
-    //starting HTTP server
-    http_ = std::make_unique<HTTPServer>(this);
-    http_-> start(8080);
 
     return true;
 }
@@ -77,16 +79,92 @@ void Core::shutdown() {
 
 //This is a Machine registry, Think of this as a "Invariant Enforcer"
 
+void Core::bootstrap_metadata() {
+    std::lock_guard<std::mutex> lock(meta_mtx_);
+
+    controllers_by_id_.clear();
+    controller_id_by_serial_.clear();
+    machines_by_id_.clear();
+    machine_id_by_serial_.clear();
+
+    const ControllerMeta controller{
+        .controller_id = "1",
+        .name = "FLOOR_PRO",
+        .serial = "170X24024",
+    };
+    controllers_by_id_.emplace(controller.controller_id, controller);
+    controller_id_by_serial_.emplace(controller.serial, controller.controller_id);
+
+    const std::vector<MachineMeta> machines = {
+        {"1", "housing", "HSE1", controller.controller_id},
+        {"2", "assembly", "ASM1", controller.controller_id},
+        {"3", "tightening", "TGT1", controller.controller_id},
+        {"4", "testing", "TST1", controller.controller_id},
+        {"5", "name plate", "NPL1", controller.controller_id},
+    };
+
+    for (const auto& machine : machines) {
+        machines_by_id_.emplace(machine.machine_id, machine);
+        machine_id_by_serial_.emplace(machine.serial, machine.machine_id);
+    }
+}
+
+std::optional<MachineMeta> Core::resolve_machine_meta(const std::string& machine_ref) const {
+    std::lock_guard<std::mutex> lock(meta_mtx_);
+
+    auto by_id = machines_by_id_.find(machine_ref);
+    if (by_id != machines_by_id_.end()) {
+        return by_id->second;
+    }
+
+    const auto serial_it = machine_id_by_serial_.find(machine_ref);
+    if (serial_it == machine_id_by_serial_.end()) {
+        return std::nullopt;
+    }
+
+    by_id = machines_by_id_.find(serial_it->second);
+    if (by_id == machines_by_id_.end()) {
+        return std::nullopt;
+    }
+
+    return by_id->second;
+}
+
+std::optional<ControllerMeta> Core::resolve_controller_meta(const std::string& controller_id) const {
+    std::lock_guard<std::mutex> lock(meta_mtx_);
+    const auto it = controllers_by_id_.find(controller_id);
+    if (it == controllers_by_id_.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
 MachineState& Core::get_or_create_machine(
-    const std::string& machine_id
+    const MachineMeta& meta
 ) {
-    auto it = machines_.find(machine_id);
+    auto it = machines_.find(meta.serial);
     if(it == machines_.end()){
         auto res = machines_. emplace(
-            machine_id,
-            MachineState{machine_id}
+            meta.serial,
+            MachineState{}
         );
-        return res.first->second;
+        MachineState& machine = res.first->second;
+        machine.machine_id = meta.machine_id;
+        machine.machine_serial = meta.serial;
+        machine.machine_name = meta.name;
+        machine.controller_id = meta.controller_id;
+        if (auto controller = resolve_controller_meta(meta.controller_id); controller.has_value()) {
+            machine.controller_serial = controller->serial;
+        }
+        return machine;
+    }
+
+    it->second.machine_id = meta.machine_id;
+    it->second.machine_serial = meta.serial;
+    it->second.machine_name = meta.name;
+    it->second.controller_id = meta.controller_id;
+    if (auto controller = resolve_controller_meta(meta.controller_id); controller.has_value()) {
+        it->second.controller_serial = controller->serial;
     }
 
     return it->second;
@@ -106,7 +184,13 @@ void Core::on_machine_status(
 ) {
     std::lock_guard<std::mutex> lock(machine_mtx_);
 
-    MachineState& m = get_or_create_machine(machine_id);
+    const auto meta = resolve_machine_meta(machine_id);
+    if (!meta.has_value()) {
+        std::cerr << "[Core] Ignoring telemetry for unknown machine: " << machine_id << "\n";
+        return;
+    }
+
+    MachineState& m = get_or_create_machine(meta.value());
 
     bool first_seen = !m.seen;
     Sim_state prev_state = m.reported_state;
@@ -115,8 +199,7 @@ void Core::on_machine_status(
         m.seen = true;
 
         if(db_){
-            std::string controller_id = "170X24024";
-            db_->insert_machine(machine_id, controller_id);
+            db_->insert_machine(m.machine_serial, m.controller_id);
         }
     }
 
@@ -188,10 +271,22 @@ bool Core::issue_command(const std::string& machine_id, const std::string& comma
         return false;
     }
 
+    const auto machine_meta = resolve_machine_meta(machine_id);
+    if (!machine_meta.has_value()) {
+        std::cerr << "[Core] Unknown machine for command dispatch: " << machine_id << "\n";
+        return false;
+    }
+
+    const auto controller_meta = resolve_controller_meta(machine_meta->controller_id);
+    if (!controller_meta.has_value()) {
+        std::cerr << "[Core] Unknown controller metadata for machine: " << machine_id << "\n";
+        return false;
+    }
+
     Sim_state previous_state = Sim_state::IDLE;
     {
         std::lock_guard<std::mutex> lock(machine_mtx_);
-        const auto it = machines_.find(machine_id);
+        const auto it = machines_.find(machine_meta->serial);
         if (it != machines_.end()) {
             previous_state = it->second.reported_state;
         }
@@ -206,9 +301,11 @@ bool Core::issue_command(const std::string& machine_id, const std::string& comma
             {"state_enum", static_cast<int>(target_state.value())}
         };
 
-        mqtt_->publish("PPTPL/edge/170X24024/" + machine_id + "/config_request", payload.dump(), reason);
-        std::cout << "[Core] Issued state change to " << machine_id
-                  << " Command: " << command
+        const std::string topic =
+            "PPTPL/edge/" + controller_meta->serial + "/" + machine_meta->serial + "/config_request";
+        mqtt_->publish(topic, payload.dump(), reason);
+        std::cout << "[Core] Issued state change of " << machine_meta->serial
+                  << " to command: " << command
                   << " Reason: " << reason
                   << " Operator ID: " << operator_id
                   << " Request ID: " << request_id << "\n";
@@ -232,7 +329,7 @@ bool Core::issue_command(const std::string& machine_id, const std::string& comma
         }
 
         if (!pending->accepted) {
-            std::cerr << "[Core] State change rejected for " << machine_id
+            std::cerr << "[Core] State change rejected for " << machine_meta->serial
                       << " Request ID: " << request_id
                       << " Message: " << pending->message << "\n";
             return false;
@@ -242,7 +339,7 @@ bool Core::issue_command(const std::string& machine_id, const std::string& comma
 
         {
             std::lock_guard<std::mutex> lock(machine_mtx_);
-            auto it = machines_.find(machine_id);
+            auto it = machines_.find(machine_meta->serial);
             if (it != machines_.end()) {
                 it->second.reported_state = confirmed_state;
             }
@@ -250,12 +347,12 @@ bool Core::issue_command(const std::string& machine_id, const std::string& comma
 
         if (db_) {
             if (confirmed_state == Sim_state::SUSPENSION) {
-                db_->put_suspension(machine_id, reason);
+                db_->put_suspension(machine_meta->serial, reason);
             } else if (previous_state == Sim_state::SUSPENSION) {
-                db_->pull_suspension(machine_id);
+                db_->pull_suspension(machine_meta->serial);
             }
             if (operator_id >= 0) {
-                db_->log_command(machine_id, command, reason, operator_id);
+                db_->log_command(machine_meta->serial, command, reason, operator_id);
             }
         }
 
@@ -265,8 +362,8 @@ bool Core::issue_command(const std::string& machine_id, const std::string& comma
     return false;
 }
 
-bool Core::suspend_machine(const std::string& machine_id, const std::string& reason){
-    return issue_command(machine_id, "suspend", reason, -1);
+bool Core::suspend_machine(const std::string& machine_id, const std::string& reason, int operator_id){
+    return issue_command(machine_id, "suspend", reason, operator_id);
 }
 
 void Core::on_state_change_response(const std::string& request_id, bool accepted, std::optional<Sim_state> result_state, const std::string& message) {
@@ -275,7 +372,8 @@ void Core::on_state_change_response(const std::string& request_id, bool accepted
         std::lock_guard<std::mutex> lock(pending_mtx_);
         const auto it = pending_state_changes_.find(request_id);
         if (it == pending_state_changes_.end()) {
-            std::cerr << "[Core] Unknown state change response request_id: " << request_id << "\n";
+            std::cout << "[Core] Ignoring unmatched retained state change response. Request ID: "
+                      << request_id << "\n";
             return;
         }
         pending = it->second;
@@ -292,10 +390,16 @@ void Core::on_state_change_response(const std::string& request_id, bool accepted
 }
 
 void Core::on_breakdown_reason(const std::string& machine_id, const std::string& reason) {
+    const auto machine_meta = resolve_machine_meta(machine_id);
+    if (!machine_meta.has_value()) {
+        std::cerr << "[Core] Ignoring breakdown for unknown machine: " << machine_id << "\n";
+        return;
+    }
+
     std::optional<int> operator_id;
     {
         std::lock_guard<std::mutex> lock(machine_mtx_);
-        const auto it = machines_.find(machine_id);
+        const auto it = machines_.find(machine_meta->serial);
         if (it != machines_.end() && it->second.operator_id.has_value()) {
             operator_id = static_cast<int>(it->second.operator_id.value());
         }
@@ -305,9 +409,9 @@ void Core::on_breakdown_reason(const std::string& machine_id, const std::string&
         return;
     }
 
-    db_->pull_suspension(machine_id);
+    db_->pull_suspension(machine_meta->serial);
 
     if (operator_id.has_value()) {
-        db_->log_breakdown(machine_id, reason, operator_id.value());
+        db_->log_breakdown(machine_meta->serial, reason, operator_id.value());
     }
 }
