@@ -98,7 +98,7 @@ void HTTPServer::register_routes(){
             std::string machine_id = j["machine_id"];
             std::string command = j["command"];
             std::string reason = j.value("reason", "No reason provided");
-            int operator_id = j.value("operator_id", -1);
+            int operator_id = j.value("operator_id", operator_id);
 
             if(!machine_exists(core_, machine_id)){
                 res.status = 404;
@@ -135,12 +135,15 @@ void HTTPServer::register_routes(){
         try{
 
             const std::string& machine_id = req.path_params.at("id");
+            
 
             std::string reason = "operator";
+            int operator_id = -1;
 
             if(!req.body.empty()){
                 auto j = json::parse(req.body);
                 reason = j.value("reason", reason);
+                operator_id = j.value("operator_id", operator_id);
             }
 
             if(!machine_exists(core_, machine_id)){
@@ -149,13 +152,18 @@ void HTTPServer::register_routes(){
                 return;
             }
 
-            if(!core_->suspend_machine(machine_id, reason)){
+            if(!core_->suspend_machine(machine_id, reason, operator_id)){
                 res.status = 502;
                 res.set_content(R"({"error":"Failed to dispatch suspension request"})", "application/json");
                 return;
             }
-            
-            res.set_content(R"({"status":"Machine suspended"})", "application/json");
+            json resp {
+                {"status: ", "Machine suspended"},
+                {"reason: ", reason},
+                {"operator_id: ", operator_id}
+            };
+
+            res.set_content(resp.dump(), "application/json");
         }
         catch(const std::exception& e){
             
