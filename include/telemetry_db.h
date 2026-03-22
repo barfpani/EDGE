@@ -42,6 +42,7 @@ public:
     bool pull_suspension(const std::string& machine_id);
     void log_breakdown(const std::string& machine_id, const std::string& reason, int operator_id);
     void log_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id);
+    void log_rejection(const std::string& machine_id, int operator_id, std::optional<int> product_id, std::optional<int> operation_id, uint64_t production_count, const std::string& reason, uint64_t rejection_ts_ms);
 
 private:
 
@@ -69,4 +70,5 @@ private:
     // Historical logging statements.
     sqlite3_stmt* stmt_insert_breakdown_ = nullptr;
     sqlite3_stmt* stmt_insert_command_ = nullptr;
+    sqlite3_stmt* stmt_insert_rejection_ = nullptr;
 };
