@@ -278,7 +278,7 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
-    const char* insert_machine_sql = "INSERT INTO machine_st (id, controller_id) VALUES (?, ?);";
+    const char* insert_machine_sql = "INSERT INTO machine_st (id, controller_id, name, serial, created_ts_ms) VALUES (?, ?, ?, ?, ?);";
     if(sqlite3_prepare_v2(db_, insert_machine_sql, -1, &stmt_insert_machine_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_machine failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
@@ -363,15 +363,17 @@ bool TelemetryDB::insert_controller(const std::string& controller_id, const std:
     std::lock_guard<std::mutex> lk(db_mtx_);
 
     sqlite3_reset(stmt_insert_controller_);
+    sqlite3_clear_bindings(stmt_insert_controller_);
     
     sqlite3_bind_text(stmt_insert_controller_, 1, controller_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_controller_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_controller_, 3, user.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(stmt_insert_controller_, 4, created_ts_ms);
+    sqlite3_bind_int64(stmt_insert_controller_, 4, static_cast<sqlite3_int64>(created_ts_ms));
 
-    bool ok = sqlite3_step(stmt_insert_controller_) == SQLITE_DONE;
+    const bool ok = sqlite3_step(stmt_insert_controller_) == SQLITE_DONE;
 
     sqlite3_reset(stmt_insert_controller_);
+    sqlite3_clear_bindings(stmt_insert_controller_);
     return ok;
 }
 
@@ -391,17 +393,22 @@ bool TelemetryDB::machine_exist(const std::string& machine_id){
     return exist;
 }
 
-bool TelemetryDB::insert_machine(const std::string& machine_id, const std::string& controller){
+bool TelemetryDB::insert_machine(const std::string& machine_id, const std::string& controller_id, const std::string& name, const std::string& serial, uint64_t created_ts_ms){
     std::lock_guard<std::mutex> lk(db_mtx_);
 
     sqlite3_reset(stmt_insert_machine_);
+    sqlite3_clear_bindings(stmt_insert_machine_);
 
     sqlite3_bind_text(stmt_insert_machine_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt_insert_machine_, 2, controller.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt_insert_machine_, 2, controller_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt_insert_machine_, 3, name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt_insert_machine_, 4, serial.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt_insert_machine_, 5, static_cast<sqlite3_int64>(created_ts_ms));
 
-    bool ok = sqlite3_step(stmt_insert_machine_) == SQLITE_DONE;
+    const bool ok = sqlite3_step(stmt_insert_machine_) == SQLITE_DONE;
 
     sqlite3_reset(stmt_insert_machine_);
+    sqlite3_clear_bindings(stmt_insert_machine_);
     return ok;
 }
 
@@ -526,6 +533,60 @@ bool TelemetryDB::link_product_operation(int product_id, int operation_id){
 
     sqlite3_reset(stmt_link_product_operation_);
     return ok;
+}
+
+std::vector<ControllerRecord> TelemetryDB::load_controllers(){
+    std::vector<ControllerRecord> rows;
+
+    const char* sql = "SELECT id, name, serial, created_ts_ms FROM controller_st ORDER BY id;";
+
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    if(sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK){
+        std::cerr << "[TelemetryDB] load_controller prepare failed: " << sqlite3_errmsg(db_) << "\n";
+        return rows;
+    }
+
+    while (sqlite3_step(stmt) == SQLITE_ROW){
+    
+        ControllerRecord row;
+        row.id = reinterpret_cast<const char*> (sqlite3_column_text(stmt, 0));
+        row.name = reinterpret_cast<const char*> (sqlite3_column_text(stmt, 1));
+        row.serial = reinterpret_cast<const char*> (sqlite3_column_text(stmt, 2));
+        row.created_ts_ms = static_cast<uint64_t> (sqlite3_column_int64(stmt, 3));
+        rows.push_back(std::move(row));
+    }       
+
+    sqlite3_finalize(stmt);
+    return rows;
+}   
+
+std::vector<MachineRecord> TelemetryDB::load_machines(){
+    std::vector<MachineRecord> rows;
+
+    const char* sql = "SELECT id, controller_id, name, serial, created_ts_ms FROM machine_st ORDER BY id;";
+
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    if(sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK){
+        std::cerr << "[TelemetryDB] load_machine prepare failed: " << sqlite3_errmsg(db_) << "\n";
+        return rows;
+    }
+
+    while(sqlite3_step(stmt) == SQLITE_ROW){
+        MachineRecord row;
+        row.id = reinterpret_cast<const char*> (sqlite3_column_text(stmt, 0));
+        row.controller_id = reinterpret_cast<const char*> (sqlite3_column_text(stmt, 1));
+        row.name = reinterpret_cast<const char*> (sqlite3_column_text(stmt, 2));
+        row.serial = reinterpret_cast<const char*> (sqlite3_column_text(stmt, 3));
+        row.created_ts_ms = static_cast<uint64_t> (sqlite3_column_int64(stmt, 4));
+        rows.push_back(std::move(row));
+    }
+
+    sqlite3_finalize(stmt);
+    return rows;
 }
 
 
