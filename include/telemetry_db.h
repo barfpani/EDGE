@@ -6,6 +6,21 @@
 #include <sqlite3.h>
 #include <optional>
 
+struct ControllerRecord{
+    std::string id;
+    std::string name;
+    std::string serial;
+    uint64_t created_ts_ms = 0;
+};
+
+struct MachineRecord{
+    std::string id;
+    std::string controller_id;
+    std::string name;
+    std::string serial;
+    uint64_t created_ts_ms = 0;
+};
+
 class TelemetryDB {
 public:
     explicit TelemetryDB(const std::string& db_path = "telemetry.db");
@@ -19,7 +34,7 @@ public:
 
     // Machines
     bool machine_exist(const std::string& machine_id);
-    bool insert_machine(const std::string& machine_id, const std::string& controller);
+    bool insert_machine(const std::string& machine_id, const std::string& controller, const std::string& name, const std::string& serial, uint64_t created_ts_ms);
 
     // Operators
     bool operator_exist(int operator_id);
@@ -35,6 +50,10 @@ public:
 
     // Product_operation mapping
     bool link_product_operation(int product_id, int operation_id);
+
+    // Machine and controller snapshots
+    std::vector<ControllerRecord> load_controllers();
+    std::vector<MachineRecord> load_machines();
 
     // Historical / Event Logging
 
