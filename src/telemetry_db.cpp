@@ -82,6 +82,9 @@ TelemetryDB::TelemetryDB(const std::string& db_path) {
     init_schema();
 
     if(prepare_statements()){
+        if(!seed_master_data()){
+            std::cerr << "[TelemetryDB] Failed to seed master data\n";
+        }
         std::cout << "[TelemetryDB] DB Opened: " << db_path << "\n";
     }
     else{
@@ -278,19 +281,25 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
+    const char* insert_customer_sql = "INSERT INTO customer_st (id, name, created_ts_ms) VALUES (?, ?, ?);";
+    if(sqlite3_prepare_v2(db_, insert_customer_sql, -1, &stmt_insert_customer_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare insert_customer failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
     const char* insert_machine_sql = "INSERT INTO machine_st (id, controller_id, name, serial, created_ts_ms) VALUES (?, ?, ?, ?, ?);";
     if(sqlite3_prepare_v2(db_, insert_machine_sql, -1, &stmt_insert_machine_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_machine failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
     }
 
-    const char* insert_operator_sql = "INSERT INTO operator_st (id, name, created_ts_ms) VALUES (?, ?, ?);";
+    const char* insert_operator_sql = "INSERT INTO operator_st (id, name, serial, created_ts_ms) VALUES (?, ?, ?, ?);";
     if(sqlite3_prepare_v2(db_, insert_operator_sql, -1, &stmt_insert_operator_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_operator failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
     }
 
-    const char* insert_product_sql = "INSERT INTO product_st (id, name, customer_id, created_ts_ms) VALUES (?, ?, ?, ?);";
+    const char* insert_product_sql = "INSERT INTO product_st (id, name, serial, customer_id, created_ts_ms) VALUES (?, ?, ?, ?, ?);";
     if(sqlite3_prepare_v2(db_, insert_product_sql, -1, &stmt_insert_product_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_product failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
@@ -302,7 +311,7 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
-    const char* link_product_operation_sql = "INSERT INTO product_operation_st (product_id, operation_id) VALUES (?, ?);";
+    const char* link_product_operation_sql = "INSERT INTO product_operation_st (product_id, operation_id, cycle_time_ms, breakdown_time_ms) VALUES (?, ?, ?, ?);";
     if(sqlite3_prepare_v2(db_, link_product_operation_sql, -1, &stmt_link_product_operation_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare link_product_operation failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
@@ -321,7 +330,21 @@ bool TelemetryDB::prepare_statements() {
         std::cerr << "[TelemetryDB] prepare pull_suspension failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
     }
-    
+
+    const char* insert_suspension_plan_sql = 
+        "INSERT INTO suspension_plan_st (id, name, start_hhmm, end_hhmm) VALUES (?, ?, ?, ?);";
+    if(sqlite3_prepare_v2(db_, insert_suspension_plan_sql, -1, &stmt_insert_suspension_plan_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare insert_suspension_plan failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* link_suspension_plan_machine_sql = 
+        "INSERT INTO suspension_plan_machine_st (suspension_plan_id, machine_id) VALUES (?, ?);";
+    if(sqlite3_prepare_v2(db_, link_suspension_plan_machine_sql, -1, &stmt_link_suspension_plan_machine_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare link_suspension_plan_machine failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }       
+ 
     return true;
 }
 
@@ -331,6 +354,7 @@ void TelemetryDB::finalize_statements() {
     if (stmt_insert_command_) { sqlite3_finalize(stmt_insert_command_); stmt_insert_command_ = nullptr; }
     if (stmt_insert_rejection_) { sqlite3_finalize(stmt_insert_rejection_); stmt_insert_rejection_ = nullptr; }
     if (stmt_insert_controller_) { sqlite3_finalize(stmt_insert_controller_); stmt_insert_controller_ = nullptr; }
+    if (stmt_insert_customer_) { sqlite3_finalize(stmt_insert_customer_); stmt_insert_customer_ = nullptr; }
     if (stmt_insert_machine_) { sqlite3_finalize(stmt_insert_machine_); stmt_insert_machine_ = nullptr; }
     if (stmt_insert_operator_) { sqlite3_finalize(stmt_insert_operator_); stmt_insert_operator_ = nullptr; }
     if (stmt_insert_product_) { sqlite3_finalize(stmt_insert_product_); stmt_insert_product_ = nullptr; }
@@ -338,6 +362,8 @@ void TelemetryDB::finalize_statements() {
     if (stmt_link_product_operation_) { sqlite3_finalize(stmt_link_product_operation_); stmt_link_product_operation_ = nullptr; }
     if (stmt_insert_suspension_) { sqlite3_finalize(stmt_insert_suspension_); stmt_insert_suspension_ = nullptr; }
     if (stmt_pull_suspension_) { sqlite3_finalize(stmt_pull_suspension_); stmt_pull_suspension_ = nullptr; }
+    if (stmt_insert_suspension_plan_) {sqlite3_finalize(stmt_insert_suspension_plan_); stmt_insert_suspension_plan_ = nullptr;}
+    if (stmt_link_suspension_plan_machine_) {sqlite3_finalize(stmt_link_suspension_plan_machine_); stmt_link_suspension_plan_machine_ = nullptr;}
 }
 
 // Static data operations (Controllers, Machines, Operators, Products, Operations, Product-Operation mapping)
@@ -358,7 +384,7 @@ bool TelemetryDB::controller_exist(const std::string& controller_id){
     return exist;
 }
 
-bool TelemetryDB::insert_controller(const std::string& controller_id, const std::string& name, const std::string& user, uint64_t created_ts_ms){
+bool TelemetryDB::insert_controller(const std::string& controller_id, const std::string& name, const std::string& serial, uint64_t created_ts_ms){
     
     std::lock_guard<std::mutex> lk(db_mtx_);
 
@@ -367,7 +393,7 @@ bool TelemetryDB::insert_controller(const std::string& controller_id, const std:
     
     sqlite3_bind_text(stmt_insert_controller_, 1, controller_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_controller_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt_insert_controller_, 3, user.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt_insert_controller_, 3, serial.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(stmt_insert_controller_, 4, static_cast<sqlite3_int64>(created_ts_ms));
 
     const bool ok = sqlite3_step(stmt_insert_controller_) == SQLITE_DONE;
@@ -429,7 +455,7 @@ bool TelemetryDB::operator_exist(int operator_id){
      return exist;
 }
 
-bool TelemetryDB::insert_operator(int operator_id, const std::string& name, uint64_t created_ts_ms){
+bool TelemetryDB::insert_operator(int operator_id, const std::string& name, const std::string& serial, uint64_t created_ts_ms){
 
     std::lock_guard<std::mutex> lk(db_mtx_);
 
@@ -437,7 +463,8 @@ bool TelemetryDB::insert_operator(int operator_id, const std::string& name, uint
 
     sqlite3_bind_int(stmt_insert_operator_, 1, operator_id);
     sqlite3_bind_text(stmt_insert_operator_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(stmt_insert_operator_, 3, created_ts_ms);
+    sqlite3_bind_text(stmt_insert_operator_, 3, serial.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt_insert_operator_, 4, static_cast<sqlite3_int64>(created_ts_ms));
 
     bool ok = sqlite3_step(stmt_insert_operator_) == SQLITE_DONE;
 
@@ -464,21 +491,23 @@ bool TelemetryDB::product_exist(int product_id)
 }
 
 
-bool TelemetryDB::insert_product(int product_id, const std::string& name, const std::optional<std::string>& customer_id, uint64_t created_ts_ms){
+bool TelemetryDB::insert_product(int product_id, const std::string& name, const std::string& serial,  const std::optional<std::string>& customer_id, uint64_t created_ts_ms){
     
     std::lock_guard<std::mutex> lk(db_mtx_);
 
     sqlite3_reset(stmt_insert_product_);
+    sqlite3_clear_bindings(stmt_insert_product_);
 
     sqlite3_bind_int(stmt_insert_product_, 1, product_id);
     sqlite3_bind_text(stmt_insert_product_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt_insert_product_, 3, serial.c_str(), -1, SQLITE_TRANSIENT);
 
     if(customer_id.has_value())
-        sqlite3_bind_text(stmt_insert_product_, 3, customer_id->c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt_insert_product_, 4, customer_id->c_str(), -1, SQLITE_TRANSIENT);
     else
-        sqlite3_bind_null(stmt_insert_product_, 3);
+        sqlite3_bind_null(stmt_insert_product_, 4);
 
-    sqlite3_bind_int64(stmt_insert_product_, 4, created_ts_ms);
+    sqlite3_bind_int64(stmt_insert_product_, 5, created_ts_ms);
 
     bool ok = sqlite3_step(stmt_insert_product_) == SQLITE_DONE;
 
@@ -520,18 +549,94 @@ bool TelemetryDB::insert_operation(int operation_id, const std::string& name)
     return ok;
 }
 
-bool TelemetryDB::link_product_operation(int product_id, int operation_id){
+bool TelemetryDB::customer_exist(const std::string& customer_id){
+    const char* sql = "SELECT 1 FROM customer_st WHERE id=? LIMIT 1;";
+    
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    if(sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK){
+        return false;
+    }
+    sqlite3_bind_text(stmt, 1, customer_id.c_str(), -1, SQLITE_TRANSIENT);
+    
+    const bool exists = (sqlite3_step(stmt) == SQLITE_ROW);
+    sqlite3_finalize(stmt);
+    return exists;
+}
+
+bool TelemetryDB::insert_customer(const std::string& customer_id, const std::string& name, uint64_t created_ts_ms){
+
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_insert_customer_);
+
+    sqlite3_bind_text(stmt_insert_customer_, 1, customer_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt_insert_customer_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt_insert_customer_, 3, static_cast<sqlite3_int64>(created_ts_ms));
+
+    const bool ok = sqlite3_step(stmt_insert_customer_) == SQLITE_DONE;
+
+    sqlite3_reset(stmt_insert_customer_);
+    sqlite3_clear_bindings(stmt_insert_customer_);
+    return ok;
+}
+
+bool TelemetryDB::link_product_operation(int product_id, int operation_id, int cycle_time_ms, int breakdown_time_ms){
     
     std::lock_guard<std::mutex> lk(db_mtx_);
 
     sqlite3_reset(stmt_link_product_operation_);
+    sqlite3_clear_bindings(stmt_link_product_operation_);
 
     sqlite3_bind_int(stmt_link_product_operation_, 1, product_id);
     sqlite3_bind_int(stmt_link_product_operation_, 2, operation_id);
+    sqlite3_bind_int(stmt_link_product_operation_, 3, cycle_time_ms);
+    sqlite3_bind_int(stmt_link_product_operation_, 4, breakdown_time_ms);
 
-    bool ok = sqlite3_step(stmt_link_product_operation_) == SQLITE_DONE;
+    const bool ok = sqlite3_step(stmt_link_product_operation_) == SQLITE_DONE;
 
     sqlite3_reset(stmt_link_product_operation_);
+    sqlite3_clear_bindings(stmt_link_product_operation_);
+    
+    return ok;
+}
+
+bool TelemetryDB::insert_suspension_plan(int id, const std::string& name, int start_hhmm, int end_hhmm){
+    
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_insert_suspension_plan_);
+    sqlite3_clear_bindings(stmt_insert_suspension_plan_);
+
+    sqlite3_bind_int(stmt_insert_suspension_plan_, 1, id);
+    sqlite3_bind_text(stmt_insert_suspension_plan_, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt_insert_suspension_plan_, 3, start_hhmm);
+    sqlite3_bind_int(stmt_insert_suspension_plan_, 4, end_hhmm);
+
+    const bool ok = sqlite3_step(stmt_insert_suspension_plan_) == SQLITE_DONE;
+
+    sqlite3_reset(stmt_insert_suspension_plan_);
+    sqlite3_clear_bindings(stmt_insert_suspension_plan_);
+    
+    return ok;
+}
+
+bool TelemetryDB::link_suspension_plan_machine(int suspension_plan_id, const std::string& machine_id){
+    
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_link_suspension_plan_machine_);
+    sqlite3_clear_bindings(stmt_link_suspension_plan_machine_);
+
+    sqlite3_bind_int(stmt_link_suspension_plan_machine_, 1, suspension_plan_id);
+    sqlite3_bind_text(stmt_link_suspension_plan_machine_, 2, machine_id.c_str(), -1, SQLITE_TRANSIENT);
+
+    const bool ok = sqlite3_step(stmt_link_suspension_plan_machine_) == SQLITE_DONE;
+
+    sqlite3_reset(stmt_link_suspension_plan_machine_);
+    sqlite3_clear_bindings(stmt_link_suspension_plan_machine_);
+
     return ok;
 }
 
@@ -588,6 +693,79 @@ std::vector<MachineRecord> TelemetryDB::load_machines(){
     sqlite3_finalize(stmt);
     return rows;
 }
+
+bool TelemetryDB::seed_master_data() {
+    const uint64_t now_ms = static_cast<uint64_t>(now_epoch_ms());
+
+    if (!controller_exist("1")) {
+        if (!insert_controller("1", "FLOOR_PRO", "170X24024", now_ms)) return false;
+    }
+
+    if (!customer_exist("1")) if (!insert_customer("1", "britannia", now_ms)) return false;
+    if (!customer_exist("2")) if (!insert_customer("2", "montgomery", now_ms)) return false;
+    if (!customer_exist("3")) if (!insert_customer("3", "berkshire", now_ms)) return false;
+
+    if (!machine_exist("1")) if (!insert_machine("1", "1", "housing", "HSE1", now_ms)) return false;
+    if (!machine_exist("2")) if (!insert_machine("2", "1", "assembly", "ASM1", now_ms)) return false;
+    if (!machine_exist("3")) if (!insert_machine("3", "1", "tightening", "TGT1", now_ms)) return false;
+    if (!machine_exist("4")) if (!insert_machine("4", "1", "testing", "TST1", now_ms)) return false;
+    if (!machine_exist("5")) if (!insert_machine("5", "1", "name plate", "NPL1", now_ms)) return false;
+
+    if (!operator_exist(1)) if (!insert_operator(1, "Dinesh", "dinesh99", now_ms)) return false;
+    if (!operator_exist(2)) if (!insert_operator(2, "Mahesh", "mahesh98", now_ms)) return false;
+    if (!operator_exist(3)) if (!insert_operator(3, "Rajesh", "rajesh97", now_ms)) return false;
+    if (!operator_exist(4)) if (!insert_operator(4, "Ramesh", "ramesh96", now_ms)) return false;
+    if (!operator_exist(5)) if (!insert_operator(5, "Suresh", "suresh95", now_ms)) return false;
+
+    if (!product_exist(1)) if (!insert_product(1, "mango", "aam", std::optional<std::string>{"1"}, now_ms)) return false;
+    if (!product_exist(2)) if (!insert_product(2, "apple", "seb", std::optional<std::string>{"2"}, now_ms)) return false;
+    if (!product_exist(3)) if (!insert_product(3, "banana", "kela", std::optional<std::string>{"2"}, now_ms)) return false;
+    if (!product_exist(4)) if (!insert_product(4, "berry", "jamun", std::optional<std::string>{"3"}, now_ms)) return false;
+    if (!product_exist(5)) if (!insert_product(5, "orange", "santra", std::optional<std::string>{"3"}, now_ms)) return false;
+
+    if (!operation_exist(1)) if (!insert_operation(1, "peeling")) return false;
+    if (!operation_exist(2)) if (!insert_operation(2, "chopping")) return false;
+    if (!operation_exist(3)) if (!insert_operation(3, "blending")) return false;
+    if (!operation_exist(4)) if (!insert_operation(4, "processing")) return false;
+    if (!operation_exist(5)) if (!insert_operation(5, "packing")) return false;
+
+    link_product_operation(1, 1, 5000, 10000);
+    link_product_operation(1, 3, 3000, 5000);
+    link_product_operation(1, 4, 1000, 6000);
+    link_product_operation(1, 5, 4000, 6000);
+    link_product_operation(2, 1, 9000, 15000);
+    link_product_operation(2, 2, 3000, 5000);
+    link_product_operation(2, 4, 1000, 3000);
+    link_product_operation(2, 5, 3000, 4000);
+    link_product_operation(3, 1, 6000, 7000);
+    link_product_operation(3, 3, 8000, 10000);
+    link_product_operation(3, 5, 2000, 5000);
+    link_product_operation(4, 3, 7000, 9000);
+    link_product_operation(4, 4, 4000, 7000);
+    link_product_operation(4, 5, 8000, 14000);
+    link_product_operation(5, 1, 20000, 30000);
+    link_product_operation(5, 4, 60000, 70000);
+    link_product_operation(5, 5, 300000, 360000);
+
+    insert_suspension_plan(1, "lunch", 1200, 1300);
+    insert_suspension_plan(2, "inspection", 1700, 1800);
+    insert_suspension_plan(3, "dinner", 2100, 2200);
+
+    link_suspension_plan_machine(1, "1");
+    link_suspension_plan_machine(1, "2");
+    link_suspension_plan_machine(1, "3");
+    link_suspension_plan_machine(1, "4");
+    link_suspension_plan_machine(1, "5");
+    link_suspension_plan_machine(2, "4");
+    link_suspension_plan_machine(3, "1");
+    link_suspension_plan_machine(3, "2");
+    link_suspension_plan_machine(3, "3");
+    link_suspension_plan_machine(3, "4");
+    link_suspension_plan_machine(3, "5");
+
+    return true;
+}
+
 
 
 // ---------------- HISTORICAL LOGGING ----------------

@@ -45,7 +45,10 @@ Core::~Core() {
 
 bool Core::init() {
     db_ = std::make_unique<TelemetryDB>("telemetry.db");
-    bootstrap_metadata();
+    if (!load_metadata_from_db()) {
+        std::cerr << "[Core] Failed to load metadata from TelemetryDB\n";
+        return false;
+    }
     
     //starting HTTP server
     http_ = std::make_unique<HTTPServer>(this);
@@ -79,7 +82,14 @@ void Core::shutdown() {
 
 //This is a Machine registry, Think of this as a "Invariant Enforcer"
 
-void Core::bootstrap_metadata() {
+bool Core::load_metadata_from_db(){
+    if(!db_) {
+        return false;
+    }
+
+    const auto controllers = db_-> load_controllers();
+    const auto machines = db_-> load_machines();
+
     std::lock_guard<std::mutex> lock(meta_mtx_);
 
     controllers_by_id_.clear();
@@ -87,26 +97,29 @@ void Core::bootstrap_metadata() {
     machines_by_id_.clear();
     machine_id_by_serial_.clear();
 
-    const ControllerMeta controller{
-        .controller_id = "1",
-        .name = "FLOOR_PRO",
-        .serial = "170X24024",
-    };
-    controllers_by_id_.emplace(controller.controller_id, controller);
-    controller_id_by_serial_.emplace(controller.serial, controller.controller_id);
-
-    const std::vector<MachineMeta> machines = {
-        {"1", "housing", "HSE1", controller.controller_id},
-        {"2", "assembly", "ASM1", controller.controller_id},
-        {"3", "tightening", "TGT1", controller.controller_id},
-        {"4", "testing", "TST1", controller.controller_id},
-        {"5", "name plate", "NPL1", controller.controller_id},
-    };
-
-    for (const auto& machine : machines) {
-        machines_by_id_.emplace(machine.machine_id, machine);
-        machine_id_by_serial_.emplace(machine.serial, machine.machine_id);
+    for(const auto& controller : controllers){
+        ControllerMeta meta{
+            controller.id,
+            controller.name,
+            controller.serial
+        };
+        controllers_by_id_[meta.controller_id] = meta;
+        controller_id_by_serial_[meta.serial] = meta.controller_id;
     }
+
+    for(const auto& machine : machines){
+        MachineMeta meta{
+            machine.id,
+            machine.name,
+            machine.serial,
+            machine.controller_id
+        };
+        machines_by_id_[meta.machine_id] = meta;
+        machine_id_by_serial_[meta.serial] = meta.machine_id;
+    }
+
+    return !controllers_by_id_.empty() && ! machines_by_id_.empty();
+
 }
 
 std::optional<MachineMeta> Core::resolve_machine_meta(const std::string& machine_ref) const {
@@ -197,10 +210,6 @@ void Core::on_machine_status(
 
     if(first_seen){
         m.seen = true;
-
-        if(db_){
-            db_->insert_machine(m.machine_serial, m.controller_id);
-        }
     }
 
     // Producing is derived from count delta before we overwrite the last value.

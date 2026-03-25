@@ -121,14 +121,12 @@ public:
 
 private:
 
-    void bootstrap_metadata();
+    bool load_metadata_from_db();
     std::optional<MachineMeta> resolve_machine_meta(const std::string& machine_ref) const;
     std::optional<ControllerMeta> resolve_controller_meta(const std::string& controller_id) const;
 
     // Machine registry
-    MachineState& get_or_create_machine(
-        const MachineMeta& meta
-    );
+    MachineState& get_or_create_machine(const MachineMeta& meta);
     std::shared_ptr<PendingStateChange> create_pending_state_change(
         const std::string& request_id,
         const std::string& machine_id,
