@@ -281,12 +281,6 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
-    const char* insert_customer_sql = "INSERT INTO customer_st (id, name, created_ts_ms) VALUES (?, ?, ?);";
-    if(sqlite3_prepare_v2(db_, insert_customer_sql, -1, &stmt_insert_customer_, nullptr) != SQLITE_OK) {
-        std::cerr << "[TelemetryDB] prepare insert_customer failed: " << sqlite3_errmsg(db_) << "\n";
-        return false;
-    }
-
     const char* insert_machine_sql = "INSERT INTO machine_st (id, controller_id, name, serial, created_ts_ms) VALUES (?, ?, ?, ?, ?);";
     if(sqlite3_prepare_v2(db_, insert_machine_sql, -1, &stmt_insert_machine_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_machine failed: " << sqlite3_errmsg(db_) << "\n";
@@ -311,7 +305,7 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
-    const char* link_product_operation_sql = "INSERT INTO product_operation_st (product_id, operation_id, cycle_time_ms, breakdown_time_ms) VALUES (?, ?, ?, ?);";
+    const char* link_product_operation_sql = "INSERT OR IGNORE INTO product_operation_st (product_id, operation_id, cycle_time_ms, breakdown_time_ms) VALUES (?, ?, ?, ?);";
     if(sqlite3_prepare_v2(db_, link_product_operation_sql, -1, &stmt_link_product_operation_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare link_product_operation failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
@@ -331,15 +325,22 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
-    const char* insert_suspension_plan_sql = 
+    const char* insert_suspension_plan_sql =
         "INSERT INTO suspension_plan_st (id, name, start_hhmm, end_hhmm) VALUES (?, ?, ?, ?);";
     if(sqlite3_prepare_v2(db_, insert_suspension_plan_sql, -1, &stmt_insert_suspension_plan_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_suspension_plan failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
     }
 
-    const char* link_suspension_plan_machine_sql = 
-        "INSERT INTO suspension_plan_machine_st (suspension_plan_id, machine_id) VALUES (?, ?);";
+    const char* insert_customer_sql =
+        "INSERT INTO customer_st (id, name, created_ts_ms) VALUES (?, ?, ?);";
+    if (sqlite3_prepare_v2(db_, insert_customer_sql, -1, &stmt_insert_customer_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare insert_customer failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* link_suspension_plan_machine_sql =
+        "INSERT OR IGNORE INTO suspension_plan_machine_st (suspension_plan_id, machine_id) VALUES (?, ?);";
     if(sqlite3_prepare_v2(db_, link_suspension_plan_machine_sql, -1, &stmt_link_suspension_plan_machine_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare link_suspension_plan_machine failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
@@ -354,7 +355,6 @@ void TelemetryDB::finalize_statements() {
     if (stmt_insert_command_) { sqlite3_finalize(stmt_insert_command_); stmt_insert_command_ = nullptr; }
     if (stmt_insert_rejection_) { sqlite3_finalize(stmt_insert_rejection_); stmt_insert_rejection_ = nullptr; }
     if (stmt_insert_controller_) { sqlite3_finalize(stmt_insert_controller_); stmt_insert_controller_ = nullptr; }
-    if (stmt_insert_customer_) { sqlite3_finalize(stmt_insert_customer_); stmt_insert_customer_ = nullptr; }
     if (stmt_insert_machine_) { sqlite3_finalize(stmt_insert_machine_); stmt_insert_machine_ = nullptr; }
     if (stmt_insert_operator_) { sqlite3_finalize(stmt_insert_operator_); stmt_insert_operator_ = nullptr; }
     if (stmt_insert_product_) { sqlite3_finalize(stmt_insert_product_); stmt_insert_product_ = nullptr; }
@@ -362,7 +362,7 @@ void TelemetryDB::finalize_statements() {
     if (stmt_link_product_operation_) { sqlite3_finalize(stmt_link_product_operation_); stmt_link_product_operation_ = nullptr; }
     if (stmt_insert_suspension_) { sqlite3_finalize(stmt_insert_suspension_); stmt_insert_suspension_ = nullptr; }
     if (stmt_pull_suspension_) { sqlite3_finalize(stmt_pull_suspension_); stmt_pull_suspension_ = nullptr; }
-    if (stmt_insert_suspension_plan_) {sqlite3_finalize(stmt_insert_suspension_plan_); stmt_insert_suspension_plan_ = nullptr;}
+    if (stmt_insert_suspension_plan_) { sqlite3_finalize(stmt_insert_suspension_plan_); stmt_insert_suspension_plan_ = nullptr; }
     if (stmt_link_suspension_plan_machine_) {sqlite3_finalize(stmt_link_suspension_plan_machine_); stmt_link_suspension_plan_machine_ = nullptr;}
 }
 
@@ -687,6 +687,110 @@ std::vector<MachineRecord> TelemetryDB::load_machines(){
         row.name = reinterpret_cast<const char*> (sqlite3_column_text(stmt, 2));
         row.serial = reinterpret_cast<const char*> (sqlite3_column_text(stmt, 3));
         row.created_ts_ms = static_cast<uint64_t> (sqlite3_column_int64(stmt, 4));
+        rows.push_back(std::move(row));
+    }
+
+    sqlite3_finalize(stmt);
+    return rows;
+}
+
+std::vector<OperatorRecord> TelemetryDB::load_operators() {
+    std::vector<OperatorRecord> rows;
+    const char* sql = "SELECT id, name, serial, created_ts_ms FROM operator_st ORDER BY id;";
+
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] load_operators prepare failed: " << sqlite3_errmsg(db_) << "\n";
+        return rows;
+    }
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        OperatorRecord row;
+        row.id = sqlite3_column_int(stmt, 0);
+        row.name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        row.serial = sqlite3_column_text(stmt, 2) ? reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2)) : "";
+        row.created_ts_ms = static_cast<uint64_t>(sqlite3_column_int64(stmt, 3));
+        rows.push_back(std::move(row));
+    }
+
+    sqlite3_finalize(stmt);
+    return rows;
+}
+
+std::vector<ProductRecord> TelemetryDB::load_products() {
+    std::vector<ProductRecord> rows;
+    const char* sql =
+        "SELECT p.id, p.name, p.serial, p.customer_id, COALESCE(c.name, ''), p.created_ts_ms "
+        "FROM product_st p "
+        "LEFT JOIN customer_st c ON c.id = p.customer_id "
+        "ORDER BY p.id;";
+
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] load_products prepare failed: " << sqlite3_errmsg(db_) << "\n";
+        return rows;
+    }
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        ProductRecord row;
+        row.id = sqlite3_column_int(stmt, 0);
+        row.name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        row.serial = sqlite3_column_text(stmt, 2) ? reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2)) : "";
+        if (sqlite3_column_type(stmt, 3) != SQLITE_NULL) {
+            row.customer_id = std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3)));
+        }
+        row.customer_name = sqlite3_column_text(stmt, 4) ? reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4)) : "";
+        row.created_ts_ms = static_cast<uint64_t>(sqlite3_column_int64(stmt, 5));
+        rows.push_back(std::move(row));
+    }
+
+    sqlite3_finalize(stmt);
+    return rows;
+}
+
+std::vector<OperationRecord> TelemetryDB::load_operations() {
+    std::vector<OperationRecord> rows;
+    const char* sql = "SELECT id, name FROM operation_st ORDER BY id;";
+
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] load_operations prepare failed: " << sqlite3_errmsg(db_) << "\n";
+        return rows;
+    }
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        OperationRecord row;
+        row.id = sqlite3_column_int(stmt, 0);
+        row.name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        rows.push_back(std::move(row));
+    }
+
+    sqlite3_finalize(stmt);
+    return rows;
+}
+
+std::vector<ProductOperationRecord> TelemetryDB::load_product_operations() {
+    std::vector<ProductOperationRecord> rows;
+    const char* sql =
+        "SELECT product_id, operation_id, cycle_time_ms, breakdown_time_ms "
+        "FROM product_operation_st ORDER BY product_id, operation_id;";
+
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] load_product_operations prepare failed: " << sqlite3_errmsg(db_) << "\n";
+        return rows;
+    }
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        ProductOperationRecord row;
+        row.product_id = sqlite3_column_int(stmt, 0);
+        row.operation_id = sqlite3_column_int(stmt, 1);
+        row.cycle_time_ms = sqlite3_column_int(stmt, 2);
+        row.breakdown_time_ms = sqlite3_column_int(stmt, 3);
         rows.push_back(std::move(row));
     }
 
