@@ -21,6 +21,34 @@ struct MachineRecord{
     uint64_t created_ts_ms = 0;
 };
 
+struct OperatorRecord {
+    int id = 0;
+    std::string name;
+    std::string serial;
+    uint64_t created_ts_ms = 0;
+};
+
+struct ProductRecord {
+    int id = 0;
+    std::string name;
+    std::string serial;
+    std::optional<std::string> customer_id;
+    std::string customer_name;
+    uint64_t created_ts_ms = 0;
+};
+
+struct OperationRecord {
+    int id = 0;
+    std::string name;
+};
+
+struct ProductOperationRecord {
+    int product_id = 0;
+    int operation_id = 0;
+    int cycle_time_ms = 0;
+    int breakdown_time_ms = 0;
+};
+
 struct SuspensionPlanRecord {
     int id = 0;
     std::string name;
@@ -73,6 +101,10 @@ public:
     // Machine and controller snapshots
     std::vector<ControllerRecord> load_controllers();
     std::vector<MachineRecord> load_machines();
+    std::vector<OperatorRecord> load_operators();
+    std::vector<ProductRecord> load_products();
+    std::vector<OperationRecord> load_operations();
+    std::vector<ProductOperationRecord> load_product_operations();
 
     // Historical / Event Logging
 
