@@ -503,6 +503,20 @@ bool Core::change_product(const std::string& machine_id, int product_id) {
     return send_product_change_request(machine_meta.value(), product_id, static_cast<int>(machine.operation_id.value()));
 }
 
+bool Core::change_product_operation(const std::string& machine_id, int product_id, int operation_id) {
+    const auto machine_meta = resolve_machine_meta(machine_id);
+    if (!machine_meta.has_value()) {
+        return false;
+    }
+
+    const MachineState machine = get_effective_machine_state(machine_id);
+    if (machine.reported_state == Sim_state::BREAKDOWN) {
+        return false;
+    }
+
+    return send_product_change_request(machine_meta.value(), product_id, operation_id);
+}
+
 bool Core::change_operator(const std::string& machine_id, int operator_id) {
     const auto machine_meta = resolve_machine_meta(machine_id);
     if (!machine_meta.has_value()) {
@@ -550,16 +564,16 @@ bool Core::change_status(const std::string& machine_id, Sim_state target_state, 
         return false;
     }
 
-    if (db_) {
-        if (target_state == Sim_state::SUSPENSION) {
-            db_->put_suspension(machine_meta->serial, reason);
-        } else if (previous_state == Sim_state::SUSPENSION) {
-            db_->pull_suspension(machine_meta->serial);
+        if (db_) {
+            if (target_state == Sim_state::SUSPENSION) {
+                db_->put_suspension(machine_meta->machine_id, reason);
+            } else if (previous_state == Sim_state::SUSPENSION) {
+                db_->pull_suspension(machine_meta->machine_id);
+            }
+            if (operator_id >= 0) {
+                db_->log_command(machine_meta->machine_id, target_state == Sim_state::RUNNING ? "start" : "stop", reason, operator_id);
+            }
         }
-        if (operator_id >= 0) {
-            db_->log_command(machine_meta->serial, target_state == Sim_state::RUNNING ? "start" : "stop", reason, operator_id);
-        }
-    }
     return true;
 }
 
@@ -579,9 +593,9 @@ bool Core::suspend_machine(const std::string& machine_id, const std::string& rea
     }
 
     if (db_) {
-        db_->put_suspension(machine_meta->serial, reason);
+        db_->put_suspension(machine_meta->machine_id, reason);
         if (operator_id >= 0) {
-            db_->log_command(machine_meta->serial, "suspend", reason, operator_id);
+            db_->log_command(machine_meta->machine_id, "suspend", reason, operator_id);
         }
     }
     return true;
@@ -609,8 +623,8 @@ bool Core::pull_suspension(const std::string& machine_id, int product_id, int op
     }
 
     if (db_) {
-        db_->pull_suspension(machine_meta->serial);
-        db_->log_command(machine_meta->serial, "pull_suspension", reason, operator_id);
+        db_->pull_suspension(machine_meta->machine_id);
+        db_->log_command(machine_meta->machine_id, "pull_suspension", reason, operator_id);
     }
     return true;
 }
@@ -660,8 +674,8 @@ void Core::on_breakdown_reason(const std::string& machine_id, const std::string&
         return;
     }
 
-    db_->pull_suspension(machine_meta->serial);
+    db_->pull_suspension(machine_meta->machine_id);
     if (operator_id.has_value()) {
-        db_->log_breakdown(machine_meta->serial, reason, operator_id.value());
+        db_->log_breakdown(machine_meta->machine_id, reason, operator_id.value());
     }
 }
