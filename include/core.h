@@ -143,6 +143,7 @@ public:
     bool change_operator(const std::string& machine_id, int operator_id);
     bool change_operation(const std::string& machine_id, int operation_id);
     bool change_status(const std::string& machine_id, Sim_state target_state, const std::string& reason, int operator_id);
+    bool change_product_operation(const std::string& machine_id, int product_id, int operation_id);
     bool suspend_machine(const std::string& machine_id, const std::string& reason, int operator_id);
     bool pull_suspension(const std::string& machine_id, int product_id, int operation_id, int operator_id, const std::string& reason);
     
