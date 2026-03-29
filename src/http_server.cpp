@@ -1,131 +1,310 @@
 #include "http_server.h"
+
+#include "core.h"
+
+#include <iostream>
 #include <nlohmann/json.hpp>
+#include <optional>
 
 using json = nlohmann::json;
 
-HTTPServer::HTTPServer(TelemetryDB* db, MQTTManager* mqtt)
-    : db_(db), mqtt_(mqtt), running_(false) {}
+namespace {
+void set_json(httplib::Response& res, const json& body, int status = 200) {
+    res.status = status;
+    res.set_content(body.dump(), "application/json");
+}
 
-HTTPServer::~HTTPServer() { stop(); }
+void set_json_error(httplib::Response& res, int status, const std::string& message) {
+    set_json(res, json{{"error", message}}, status);
+}
+
+json machine_summary_json(const MachineState& machine) {
+    return json{
+        {"serial", machine.machine_serial},
+        {"status", static_cast<int>(machine.reported_state)}
+    };
+}
+
+json machine_detail_json(const MachineState& machine) {
+    return json{
+        {"machine_id", machine.machine_id},
+        {"machine_serial", machine.machine_serial},
+        {"machine_name", machine.machine_name},
+        {"controller_id", machine.controller_id},
+        {"controller_serial", machine.controller_serial},
+        {"production_count", machine.production_count},
+        {"cycle_time_ms", machine.last_cycle_time_ms},
+        {"last_seen_ts_ms", machine.last_seen_ts_ms},
+        {"status", static_cast<int>(machine.reported_state)},
+        {"seen", machine.seen},
+        {"producing", machine.producing},
+        {"product_id", machine.product_id},
+        {"operation_id", machine.operation_id},
+        {"operator_id", machine.operator_id}
+    };
+}
+}
+
+HTTPServer::HTTPServer(Core* core)
+    : core_(core), running_(false) {}
+
+HTTPServer::~HTTPServer() {
+    stop();
+}
+
+void HTTPServer::register_routes() {
+    svr.Get("/ping", [](const httplib::Request&, httplib::Response& res) {
+        set_json(res, json{{"status", "ok"}});
+    });
+
+    svr.Get("/machines", [this](const httplib::Request&, httplib::Response& res) {
+        json out = json::array();
+        for (const auto& machine : core_->get_all_machines()) {
+            out.push_back(machine_summary_json(machine));
+        }
+        set_json(res, out);
+    });
+
+    svr.Get(R"(/machines/([\w-]+))", [this](const httplib::Request& req, httplib::Response& res) {
+        MachineState machine;
+        if (!core_->get_machine_state(req.matches[1], machine)) {
+            set_json_error(res, 404, "Machine not found");
+            return;
+        }
+        set_json(res, machine_detail_json(machine));
+    });
+
+    /*
+    svr.Put(R"(/machines/([\w-]+)/product)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("product_id") || !body["product_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid product_id");
+                return;
+            }
+            if (!core_->change_product(machine_ref, body["product_id"].get<int>())) {
+                set_json_error(res, 409, "Product change denied");
+                return;
+            }
+            set_json(res, json{
+                {"message", "Product change confirmed"},
+                {"machine_id", machine_ref},
+                {"product_id", body["product_id"].get<int>()}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+    
+    
+    svr.Put(R"(/machines/([\w-]+)/operation)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("operation_id") || !body["operation_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid operation_id");
+                return;
+            }
+            if (!core_->change_operation(machine_ref, body["operation_id"].get<int>())) {
+                set_json_error(res, 409, "Operation change denied");
+                return;
+            }
+            set_json(res, json{
+                {"message", "Operation change confirmed"},
+                {"machine_id", machine_ref},
+                {"operation_id", body["operation_id"].get<int>()}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+    */
+
+    svr.Put(R"(/machines/([\w-]+)/product)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("new_product_id") || !body["new_product_id"].is_number_integer() ||
+                !body.contains("current_operation_id") || !body["current_operation_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid new_product_id or current_operation_id");
+                return;
+            }
+
+            const int new_product_id = body["new_product_id"].get<int>();
+            const int current_operation_id = body["current_operation_id"].get<int>();
+            if (!core_->change_product_operation(machine_ref, new_product_id, current_operation_id)) {
+                set_json_error(res, 409, "Product change denied");
+                return;
+            }
+
+            set_json(res, json{
+                {"message", "Product change confirmed"},
+                {"machine_id", machine_ref},
+                {"new_product_id", new_product_id},
+                {"current_operation_id", current_operation_id}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+
+    svr.Put(R"(/machines/([\w-]+)/operation)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("new_operation_id") || !body["new_operation_id"].is_number_integer() ||
+                !body.contains("current_product_id") || !body["current_product_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid new_operation_id or current_product_id");
+                return;
+            }
+
+            const int new_operation_id = body["new_operation_id"].get<int>();
+            const int current_product_id = body["current_product_id"].get<int>();
+            if (!core_->change_product_operation(machine_ref, current_product_id, new_operation_id)) {
+                set_json_error(res, 409, "Operation change denied");
+                return;
+            }
+
+            set_json(res, json{
+                {"message", "Operation change confirmed"},
+                {"machine_id", machine_ref},
+                {"new_operation_id", new_operation_id},
+                {"current_product_id", current_product_id}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+
+    svr.Put(R"(/machines/([\w-]+)/operator)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("operator_id") || !body["operator_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid operator_id");
+                return;
+            }
+            if (!core_->change_operator(machine_ref, body["operator_id"].get<int>())) {
+                set_json_error(res, 409, "Operator change denied");
+                return;
+            }
+            set_json(res, json{
+                {"message", "Operator change confirmed"},
+                {"machine_id", machine_ref},
+                {"operator_id", body["operator_id"].get<int>()}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+
+
+    /* svr.Put(R"(/machines/([\w-]+)/status)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("status") || !body["status"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid status");
+                return;
+            }
+
+            const int status = body["status"].get<int>();
+            if (status != static_cast<int>(Sim_state::RUNNING) &&
+                status != static_cast<int>(Sim_state::IDLE)) {
+                set_json_error(res, 400, "status must be RUNNING(0) or IDLE(1)");
+                return;
+            }
+
+            const std::string reason = body.value("reason", std::string("No reason provided"));
+            const int operator_id = body.value("operator_id", -1);
+            if (!core_->change_status(machine_ref, static_cast<Sim_state>(status), reason, operator_id)) {
+                set_json_error(res, 409, "Status change denied");
+                return;
+            }
+
+            set_json(res, json{
+                {"message", "Status change confirmed"},
+                {"machine_id", machine_ref},
+                {"status", status},
+                {"reason", reason},
+                {"operator_id", operator_id}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+    */
+
+    svr.Post(R"(/machines/([\w-]+)/suspend)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = req.body.empty() ? json::object() : json::parse(req.body);
+            const std::string reason = body.value("reason", std::string("operator"));
+            const int operator_id = body.value("operator_id", -1);
+
+            if (!core_->suspend_machine(machine_ref, reason, operator_id)) {
+                set_json_error(res, 409, "Suspension denied");
+                return;
+            }
+
+            set_json(res, json{
+                {"message", "Machine suspended"},
+                {"machine_id", machine_ref},
+                {"reason", reason},
+                {"operator_id", operator_id}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+
+    svr.Post(R"(/machines/([\w-]+)/pull_suspension)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("product_id") || !body["product_id"].is_number_integer() ||
+                !body.contains("operation_id") || !body["operation_id"].is_number_integer() ||
+                !body.contains("operator_id") || !body["operator_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing product_id, operation_id or operator_id");
+                return;
+            }
+
+            const int product_id = body["product_id"].get<int>();
+            const int operation_id = body["operation_id"].get<int>();
+            const int operator_id = body["operator_id"].get<int>();
+            const std::string reason = body.value("reason", std::string("pull_suspension"));
+
+            if (!core_->pull_suspension(machine_ref, product_id, operation_id, operator_id, reason)) {
+                set_json_error(res, 409, "Pull suspension denied");
+                return;
+            }
+
+            set_json(res, json{
+                {"message", "Machine pulled from suspension"},
+                {"machine_id", machine_ref},
+                {"product_id", product_id},
+                {"operation_id", operation_id},
+                {"operator_id", operator_id},
+                {"reason", reason}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+}
 
 bool HTTPServer::start(int port) {
+    if (running_) {
+        std::cerr << "[HTTP] Server already running\n";
+        return false;
+    }
+
     running_ = true;
+    register_routes();
+
     server_thread_ = std::thread([this, port]() {
-
-        // -----/ping-----
-        svr.Get("/ping", [](const httplib::Request&, httplib::Response& res) {
-            res.set_content(R"({"status":"ok"})", "application/json");
-        });
-
-        // -----/machines   (list all)-----
-        svr.Get("/machines", [this](const httplib::Request&, httplib::Response& res) {
-            auto machines = db_->get_all_machines();
-            json j = machines;
-            res.set_content(j.dump(), "application/json");
-        });
-
-        // -----/machines/:id   (single machine)-----
-        svr.Get("/machines/:id", [this](const httplib::Request& req, httplib::Response& res) {
-            try{
-                int id = std::stoi(req.path_params.at("id"));
-                auto machine = db_->get_machine_by_id(id);
-                res.set_content(machine.dump(), "application/json");
-            }
-            catch(const json::exception& e){
-                res.status = 400;
-                json err = { {"error", "invalid_json"}, {"msg", e.what()} };
-                res.set_content(err.dump(), "application/json");
-            }
-        });
-
-        // -----/command (publish -> update realtime -> log)-----
-        svr.Post("/command", [this](const httplib::Request& req, httplib::Response& res){
-            try{
-                auto j = json::parse(req.body);
-
-                if(!j.contains("machine_id") || !j.contains("action")){
-                    res.status = 400;
-                    res.set_content(R"({"error":"missing machine_id or action"})", "application/json");
-                    return;
-                }
-
-                int machine_id = j["machine_id"];
-                std::string action = j["action"];
-                std::string reason = j.value("reason", "operator");
-
-                //publish via MQTT
-                std::string topic = "factory/machine/" + std::to_string(machine_id) + "/command. Reason: " + std::string(reason);
-                mqtt_->publish(topic, j.dump(), reason);
-
-                //------Realtime update------
-                if(action == "start" || action == "resume") {
-                    db_-> update_realtime(machine_id, 0.0, 0.0, 0.0, "Running");
-                    db_->log_event(machine_id, "resume", j.value("reason", "operator"));
-                }
-                if(action == "stop"){
-                    db_-> update_realtime(machine_id, 0.0, 0.0, 0.0, "Idle");
-                    db_-> log_event(machine_id, "stop", j.value("reason", "operator"));
-                }
-                
-                //--------Log command into the SQLite--------0
-                db_-> log_command(machine_id, action, j.dump());
-
-                json resp{
-                    {"status", "command_sent"},
-                    {"machine_id", machine_id},
-                    {"action", action}
-                };
-
-                res.set_content(resp.dump(), "application/json");
-            }  
-            catch(const json::exception& e){
-                res.status = 400;
-                json err = { {"error", "invalid_json"}, {"msg", e.what()} };
-                res.set_content(err.dump(), "application/json");
-            }
-        });
-
-        // -----/suspend/:id-----
-        svr.Post("/suspend/:id", [this](const httplib::Request& req, httplib::Response& res){
-            try {
-                int id = std::stoi(req.path_params.at("id"));
-                std::string reason = "Unspecified";
-
-                if (!req.body.empty()){
-                    try{
-                        auto j = json::parse(req.body);
-                        reason = j.value("reason", reason);
-                    }
-                    catch(const json::exception& e){
-                        res.status = 400;
-                        json err = { {"error", "invalid_json"}, {"msg", e.what()} };
-                        res.set_content(err.dump(), "application/json");
-                    }
-                }
-                db_->update_realtime(id, 0.0, 0.0, 0.0, "Suspended");
-                db_->log_event(id, "Suspend", reason);
-
-                res.set_content(R"({"Status":"machine_suspended})", "application/json");
-                
-                std::string topic = "factory/machine/" + std::to_string(id) + "/suspend. Reason: " + std::string(reason);
-                mqtt_->publish(topic, R"({"status":"suspended"})", reason);
-
-            }
-            catch (const json::exception& e){
-                res.status = 400;
-                json err = { {"error","invalid_json"}, {"msg", e.what()} };
-                res.set_content(err.dump(), "application/json");
-            }
-        });
- 
-        // -----stats-----
-        svr.Get("/stats", [this](const httplib::Request&, httplib::Response& res) {
-            auto stats = db_->get_stats();
-            res.set_content(stats.dump(), "application/json");
-        });
-
-        // Start server
-        std::cout << "[HTTP] Server listening on port " << port << "\n";
+        std::cout << "[HTTP] Server starting on port " << port << "\n";
         svr.listen("0.0.0.0", port);
     });
 
@@ -133,16 +312,17 @@ bool HTTPServer::start(int port) {
 }
 
 void HTTPServer::stop() {
-    if (running_) {
-        running_ = false;
-        std::cout << "[HTTP] Stopping server...\n";
-
-        // This will stop the server (Unblocks listen())
-        svr.stop();
-
-        // Joining the thread safely
-        if (server_thread_.joinable()){
-            server_thread_.join();
-        }
+    if (!running_) {
+        return;
     }
+
+    running_ = false;
+    std::cout << "[HTTP] Server stopping...\n";
+    svr.stop();
+
+    if (server_thread_.joinable()) {
+        server_thread_.join();
+    }
+
+    std::cout << "[HTTP] Server stopped\n";
 }
