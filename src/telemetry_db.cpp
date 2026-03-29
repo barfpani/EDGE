@@ -834,20 +834,28 @@ bool TelemetryDB::seed_master_data() {
     if (!operation_exist(5)) if (!insert_operation(5, "packing")) return false;
 
     link_product_operation(1, 1, 5000, 10000);
+    link_product_operation(1, 2, 4000, 7000);
     link_product_operation(1, 3, 3000, 5000);
     link_product_operation(1, 4, 1000, 6000);
     link_product_operation(1, 5, 4000, 6000);
     link_product_operation(2, 1, 9000, 15000);
     link_product_operation(2, 2, 3000, 5000);
+    link_product_operation(2, 3, 5000, 8000);
     link_product_operation(2, 4, 1000, 3000);
     link_product_operation(2, 5, 3000, 4000);
     link_product_operation(3, 1, 6000, 7000);
+    link_product_operation(3, 2, 5000, 7000);
     link_product_operation(3, 3, 8000, 10000);
+    link_product_operation(3, 4, 4000, 6000);
     link_product_operation(3, 5, 2000, 5000);
+    link_product_operation(4, 1, 7000, 10000);
+    link_product_operation(4, 2, 5000, 8000);
     link_product_operation(4, 3, 7000, 9000);
     link_product_operation(4, 4, 4000, 7000);
     link_product_operation(4, 5, 8000, 14000);
     link_product_operation(5, 1, 20000, 30000);
+    link_product_operation(5, 2, 40000, 50000);
+    link_product_operation(5, 3, 50000, 60000);
     link_product_operation(5, 4, 60000, 70000);
     link_product_operation(5, 5, 300000, 360000);
 
@@ -995,22 +1003,38 @@ void TelemetryDB::log_rejection(const std::string& machine_id, int operator_id, 
     sqlite3_clear_bindings(stmt_insert_rejection_);
 }
 
-/* TO DO:-
+/* 
 
-(http side) Assigning the operation_id, product_d and operator_id to the machine in the outgoing
-curl requests. Bcz the machine won't start producing until they receive the product and operation details
-and the operator_id as well. This will be sent to "/config_request" topic and the respose will be received 
-at "/config_response" topic, and the core will update the runtime schema of the machine with these details, 
-and then the machine can start producing. This will also help us to log the commands and breakdowns with 
-the contextual information of which product, operation and operator was involved at the time of event.
+1) The feature this server provides is that you have the low level control over the machine, Meaning?
+that you can only change the operation_id without changing the product. This is not how an actual machine 
+works but this shows the flexibility you can have with this server. To change the product or the operation 
+for a machine you have to send them in pair of {"product_id":1, "operaton_id":2}, And this is limited to some 
+valid combinations only. Let's say if there are 3 products and total of 5 operation, then there exist 15
+combination. Which must be added to the hardDB before using them. 
 
-Fix "log_command" and "put_suspension" foreign key errors
+2) The machines cannot be stated as idle, as they are working on a product which is coming from a conveyer belt. 
+which is a logical thing as if on machine input is determined upon the previous one, so if the previous one pauses
+in between? then it breaks the whole chain for the machines after his place. But this server is not limited to those 
+type of machines.
 
-Insert_machine prepared is using 3 and the table consist of 3 coloumns as well, but the insert_machine
-api is working with 2 parameters only. Either state the name of the machine, or remove the "name" coloumn
-from the "machine_st" schema.
+3) Let's say you want to only change the operations that machine is doing on the products. Then you must put them in
+IDLE state, change the operation_id and only then you can resume the machine. same goes for the operation_id,
+But changing the "operator_id" doesn't require these steps as changing of that parameter does not affect the machine
+in any way. 
 
+TO DO:-
 
+Make new apis for changing the product/opeation for the machine (comment the old ones):-
+
+    1) Implememt 1 New API./edge:-
+        a) Pull_breakdown - If the machine went into breakdown state, then the operator can
+        pull it back into the running state once the issue is resolved. This API is pretty much
+        similar to the "pull_suspension" API, and will be operating on breakdown_st table.
+        The only difference is that the "pull_breakdown" will be also be taking the "reason" parameter,
+        which will be logged into the breakdown log for better understanding of the breakdown and for
+        the future reference.
+    
+    2) Fix or present the occilatiing state change from 0 -> 1 inside the terminal.
 
 
 Type of EVENTS for a machine : Breakdown and Suspension.
