@@ -74,6 +74,7 @@ void HTTPServer::register_routes() {
         set_json(res, machine_detail_json(machine));
     });
 
+    /*
     svr.Put(R"(/machines/([\w-]+)/product)", [this](const httplib::Request& req, httplib::Response& res) {
         try {
             const std::string machine_ref = req.matches[1];
@@ -90,6 +91,86 @@ void HTTPServer::register_routes() {
                 {"message", "Product change confirmed"},
                 {"machine_id", machine_ref},
                 {"product_id", body["product_id"].get<int>()}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+    
+    
+    svr.Put(R"(/machines/([\w-]+)/operation)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("operation_id") || !body["operation_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid operation_id");
+                return;
+            }
+            if (!core_->change_operation(machine_ref, body["operation_id"].get<int>())) {
+                set_json_error(res, 409, "Operation change denied");
+                return;
+            }
+            set_json(res, json{
+                {"message", "Operation change confirmed"},
+                {"machine_id", machine_ref},
+                {"operation_id", body["operation_id"].get<int>()}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+    */
+
+    svr.Put(R"(/machines/([\w-]+)/product)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("new_product_id") || !body["new_product_id"].is_number_integer() ||
+                !body.contains("current_operation_id") || !body["current_operation_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid new_product_id or current_operation_id");
+                return;
+            }
+
+            const int new_product_id = body["new_product_id"].get<int>();
+            const int current_operation_id = body["current_operation_id"].get<int>();
+            if (!core_->change_product_operation(machine_ref, new_product_id, current_operation_id)) {
+                set_json_error(res, 409, "Product change denied");
+                return;
+            }
+
+            set_json(res, json{
+                {"message", "Product change confirmed"},
+                {"machine_id", machine_ref},
+                {"new_product_id", new_product_id},
+                {"current_operation_id", current_operation_id}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+
+    svr.Put(R"(/machines/([\w-]+)/operation)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("new_operation_id") || !body["new_operation_id"].is_number_integer() ||
+                !body.contains("current_product_id") || !body["current_product_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid new_operation_id or current_product_id");
+                return;
+            }
+
+            const int new_operation_id = body["new_operation_id"].get<int>();
+            const int current_product_id = body["current_product_id"].get<int>();
+            if (!core_->change_product_operation(machine_ref, current_product_id, new_operation_id)) {
+                set_json_error(res, 409, "Operation change denied");
+                return;
+            }
+
+            set_json(res, json{
+                {"message", "Operation change confirmed"},
+                {"machine_id", machine_ref},
+                {"new_operation_id", new_operation_id},
+                {"current_product_id", current_product_id}
             });
         } catch (const std::exception& e) {
             set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
@@ -118,29 +199,8 @@ void HTTPServer::register_routes() {
         }
     });
 
-    svr.Put(R"(/machines/([\w-]+)/operation)", [this](const httplib::Request& req, httplib::Response& res) {
-        try {
-            const std::string machine_ref = req.matches[1];
-            const auto body = json::parse(req.body);
-            if (!body.contains("operation_id") || !body["operation_id"].is_number_integer()) {
-                set_json_error(res, 400, "missing or invalid operation_id");
-                return;
-            }
-            if (!core_->change_operation(machine_ref, body["operation_id"].get<int>())) {
-                set_json_error(res, 409, "Operation change denied");
-                return;
-            }
-            set_json(res, json{
-                {"message", "Operation change confirmed"},
-                {"machine_id", machine_ref},
-                {"operation_id", body["operation_id"].get<int>()}
-            });
-        } catch (const std::exception& e) {
-            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
-        }
-    });
 
-    svr.Put(R"(/machines/([\w-]+)/status)", [this](const httplib::Request& req, httplib::Response& res) {
+    /* svr.Put(R"(/machines/([\w-]+)/status)", [this](const httplib::Request& req, httplib::Response& res) {
         try {
             const std::string machine_ref = req.matches[1];
             const auto body = json::parse(req.body);
@@ -174,6 +234,7 @@ void HTTPServer::register_routes() {
             set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
         }
     });
+    */
 
     svr.Post(R"(/machines/([\w-]+)/suspend)", [this](const httplib::Request& req, httplib::Response& res) {
         try {
