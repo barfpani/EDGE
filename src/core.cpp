@@ -629,6 +629,27 @@ bool Core::pull_suspension(const std::string& machine_id, int product_id, int op
     return true;
 }
 
+bool Core::pull_breakdown(const std::string& machine_id, int operator_id, const std::string& reason){
+    const auto machine_meta = resolve_machine_meta(machine_id);
+    if (!machine_meta.has_value()) {
+        return false;
+    }
+
+    const MachineState machine = get_effective_machine_state(machine_id);
+    if (machine.reported_state != Sim_state::BREAKDOWN) {
+        return false;
+    }
+
+    if (!send_state_change_request(machine_meta.value(), Sim_state::RUNNING, reason, operator_id)) {
+        return false;
+    }
+
+    if (db_) {
+        db_->log_command(machine_meta->machine_id, "pull_breakdown", reason, operator_id);
+    }
+    return true;
+}
+
 void Core::on_state_change_response(const std::string& request_id, bool accepted, std::optional<Sim_state> result_state, const std::string& message) {
     std::shared_ptr<PendingStateChange> pending;
     {

@@ -292,6 +292,34 @@ void HTTPServer::register_routes() {
             set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
         }
     });
+    
+    svr.Post(R"(/machines/([\w-]+)/pull_breakdown)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("operator_id") || !body["operator_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid operator_id");
+                return;
+            }
+
+            const int operator_id = body["operator_id"].get<int>();
+            const std::string reason = body.value("reason", std::string("pull_breakdown"));
+
+            if (!core_->pull_breakdown(machine_ref, operator_id, reason)) {
+                set_json_error(res, 409, "Pull breakdown denied");
+                return;
+            }
+
+            set_json(res, json{
+                {"message", "Machine pulled from breakdown"},
+                {"machine_id", machine_ref},
+                {"operator_id", operator_id},
+                {"reason", reason}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
 }
 
 bool HTTPServer::start(int port) {

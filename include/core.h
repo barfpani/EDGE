@@ -146,6 +146,7 @@ public:
     bool change_product_operation(const std::string& machine_id, int product_id, int operation_id);
     bool suspend_machine(const std::string& machine_id, const std::string& reason, int operator_id);
     bool pull_suspension(const std::string& machine_id, int product_id, int operation_id, int operator_id, const std::string& reason);
+    bool pull_breakdown(const std::string& machine_id, int operator_id, const std::string& reason);
     
     void on_state_change_response(const std::string& request_id, bool accepted, std::optional<Sim_state> result_state, const std::string& message);
     void on_breakdown_reason(const std::string& machine_id, const std::string& reason);
