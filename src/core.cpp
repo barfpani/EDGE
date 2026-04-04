@@ -496,7 +496,7 @@ bool Core::change_product(const std::string& machine_id, int product_id) {
     }
 
     const MachineState machine = get_effective_machine_state(machine_id);
-    if (machine.reported_state != Sim_state::IDLE || !machine.operation_id.has_value()) {
+    if (machine.reported_state == Sim_state::BREAKDOWN || !machine.operation_id.has_value()) {
         return false;
     }
 
@@ -538,7 +538,7 @@ bool Core::change_operation(const std::string& machine_id, int operation_id) {
     }
 
     const MachineState machine = get_effective_machine_state(machine_id);
-    if (machine.reported_state != Sim_state::IDLE || !machine.product_id.has_value()) {
+    if (machine.reported_state == Sim_state::BREAKDOWN || !machine.product_id.has_value()) {
         return false;
     }
 
@@ -645,6 +645,9 @@ bool Core::pull_breakdown(const std::string& machine_id, int operator_id, const 
     }
 
     if (db_) {
+        if (!db_->pull_breakdown(machine_meta->machine_id)) {
+            return false;
+        }
         db_->log_command(machine_meta->machine_id, "pull_breakdown", reason, operator_id);
     }
     return true;
