@@ -1,0 +1,188 @@
+ # ------------------------------------------------------------------------------
+# EDGE-SIMULATOR v<<VERSION>> TOML configuration file
+# ------------------------------------------------------------------------------
+
+# specify application level configurations to simulate a controller
+[EDGE]
+    
+    # controller name (can be duplicate)
+    name = "FLOOR_PRO"
+
+    # controllers identification serial (must be unique)
+    serial = "170X24024"
+
+    # specify the name of user / client that will be using this EDGE instance
+    # - outbound connection like MQTT topic will use this username as prefix
+    user = "PPTPL"
+
+    # specify the name of this EDGE instance, all threads, processes and logs
+    # maintained by this instance may have the following strings as prefix,
+    # this could be helpful while scanning memory dumps for debugging
+    instance = "24024"
+
+    # specify the logging verbosity on console
+    # TRACE - 0 (most verbose)
+    # DEBUG - 1
+    # INFO  - 2 (default)
+    # WARN  - 3
+    # ERROR - 4
+    # FATAL - 5 (most concise)
+    log.stdout.level = 0
+
+    # specify the logging verbosity in file
+    log.fileout.level = 0
+
+    # specify the path to save the log file
+    log.fileout.path = "..\\out\\log"
+
+    # specify connection details of MQTT broker where controller's own metadata
+    # is published
+    mqtt.host      = "localhost"
+    mqtt.port      = 1883
+    mqtt.clean     = true
+    mqtt.username  = ""
+    mqtt.password  = ""
+    mqtt.timeout_s = 60
+    # specify operation details for this controller on MQTT
+    mqtt.status.topic   = "auto"    # <user>/edge/<ctlr_serial>/status
+    mqtt.status.qos     = 1         # message delivered to any of the sub, atleast once
+    mqtt.status.retain  = true
+    mqtt.status.hash    = true      # only publish if unique
+    mqtt.status.freq_ms = 1000      # try publishing every second (if unique)
+
+
+# specify machines managed by this controller
+# MACHINE.<SERIAL>
+[MACHINE.HSE1]
+    name = "housing"
+    cycle_time_skew_pct = -0.975
+
+    # specify connection details of MQTT broker via which this machine's info
+    # will be shared from this controller
+    mqtt.host      = "localhost"
+    mqtt.port      = 1883
+    mqtt.clean     = true
+    mqtt.username  = ""
+    mqtt.password  = ""
+    mqtt.timeout_s = 60
+
+    # specify operation details for this machine on MQTT
+
+    # control how this status is published
+    # PARAMETER  |  VALUE  |  MEANS
+    # ----------------------------------------------
+    # topic      | "auto"  | "<user>/edge/<ctlr_serial>/<machine_serial>/status" 
+    # qos        | 2       | payload will be delivered to all subs at least once
+    # retain     | true    | instruct broker to retain the message once published
+    # hash       | true    | perform hash comparison before publish and only publish if not matching last publish
+    # freq_ms    | 100     | publish a payload every 100ms (unique if hash == true)
+    mqtt.status.topic   = "auto"
+    mqtt.status.qos     = 2
+    mqtt.status.retain  = true
+    mqtt.status.hash    = true
+    mqtt.status.freq_ms = 100
+
+    # where should controller send status about any rejection from machine?
+    # PARAMETER  |  VALUE  |  MEANS
+    # ----------------------------------------------
+    # topic      | "auto"  | "<user>/edge/<ctlr_serial>/<machine_serial>/reject" 
+    # qos        | 2       | payload will be delivered to all subs at least once
+    # retain     | true    | instruct broker to retain the message once published
+    mqtt.reject.topic  = "auto"
+    mqtt.reject.retain = true 
+    mqtt.reject.qos    = 2
+    
+    # when a product is rejected by the operator on a machine, a particular timeout
+    # should start the ends at next production increment. Now if the operator
+    # fails to set a reason for the rejection, the controller will still publish
+    # an empty reject reason payload. All that would be inside is just the production
+    # count but no reason. So this way, we won't be missing any rejection. But
+    # we may miss a reason to it. And that is okay.
+    #
+    # where should controller send reject reason from machine (if recv. any?)
+    # PARAMETER  |  VALUE  |  MEANS
+    # ----------------------------------------------
+    # topic      | "auto"  | "<user>/edge/<ctlr_serial>/<machine_serial>/reject_reason" 
+    # qos        | 2       | payload will be delivered to all subs at least once
+    # retain     | true    | instruct broker to retain the message once published
+    mqtt.reject_reason.topic  = "auto"
+    mqtt.reject_reason.retain = true
+    mqtt.reject_reason.qos    = 2
+
+    # where should controller send breakdown reason from machine (if any?)
+    # PARAMETER  |  VALUE  |  MEANS
+    # ----------------------------------------------
+    # topic      | "auto"  | "<user>/edge/<ctlr_serial>/<machine_serial>/breakdown_reason" 
+    # qos        | 2       | payload will be delivered to all subs at least once
+    # retain     | true    | instruct broker to retain the message once published
+    mqtt.breakdown_reason.topic  = "auto"
+    mqtt.breakdown_reason.retain = true
+    mqtt.breakdown_reason.qos    = 2
+
+    # PARAMETER  |  VALUE  |  MEANS
+    # ----------------------------------------------
+    # topic      | "auto"  | "<user>/edge/<ctlr_serial>/<machine_serial>/config_request" 
+    # qos        | 2       | payload will be delivered to all subs at least once
+    # retain     | true    | instruct broker to retain the message once published
+    mqtt.config_request.topic  = "auto"
+    mqtt.config_request.retain = true
+    mqtt.config_request.qos    = 1
+
+    # PARAMETER  |  VALUE  |  MEANS
+    # ----------------------------------------------
+    # topic      | "auto"  | "<user>/edge/<ctlr_serial>/<machine_serial>/config_response" 
+    # qos        | 2       | payload will be delivered to all subs at least once
+    # retain     | true    | instruct broker to retain the message once published
+    mqtt.config_response.topic  = "auto"
+    mqtt.config_response.retain = true
+    mqtt.config_response.qos    = 2
+
+[MACHINE.ASM1]
+    name = "assembly"
+    cycle_time_skew_pct = -0.5
+
+    # specify connection details of MQTT broker via which this machine's info
+    # will be shared from this controller
+    mqtt.host      = "localhost"
+    mqtt.port      = 1883
+    mqtt.clean     = true
+    mqtt.username  = ""
+    mqtt.password  = ""
+    mqtt.timeout_s = 60
+
+    mqtt.status.topic   = "auto"
+    mqtt.status.qos     = 2
+    mqtt.status.retain  = true
+    mqtt.status.hash    = true
+    mqtt.status.freq_ms = 100 
+
+    mqtt.reject.topic  = "auto"
+    mqtt.reject.retain = true 
+    mqtt.reject.qos    = 2
+
+    mqtt.reject_reason.topic  = "auto"
+    mqtt.reject_reason.retain = true
+    mqtt.reject_reason.qos    = 2
+
+    mqtt.breakdown_reason.topic  = "auto"
+    mqtt.breakdown_reason.retain = true
+    mqtt.breakdown_reason.qos    = 2
+
+    mqtt.config_request.topic  = "auto"
+    mqtt.config_request.retain = true
+    mqtt.config_request.qos    = 1
+
+    mqtt.config_response.topic  = "auto"
+    mqtt.config_response.retain = true
+    mqtt.config_response.qos    = 2
+
+# specify as many machines as you want
+
+
+
+# [PUB] {user}/edge/{ctrl_serial}/{machine_serial}/status
+# [PUB] {user}/edge/{ctrl_serial}/{machine_serial}/reject               # what if user rejected a product, took him a time to select a reason and by that time another product got produced?
+# [PUB] {user}/edge/{ctrl_serial}/{machine_serial}/reject_reason        enums_val_resolved
+# [PUB] {user}/edge/{ctrl_serial}/{machine_serial}/breakdown_reason     enums_val_resolved
+# [SUB] {user}/edge/{ctrl_serial}/{machine_serial}/config_request
+# [PUB] {user}/edge/{ctrl_serial}/{machine_serial}/config_response
