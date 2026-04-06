@@ -189,7 +189,8 @@ void TelemetryDB::init_schema() {
             machine_id TEXT NOT NULL,
             reason TEXT,
             operator_id INTEGER,
-            timestamp INTEGER NOT NULL,
+            start_ts_ms INTEGER NOT NULL,
+            end_ts_ms INTEGER,
             FOREIGN KEY(machine_id) REFERENCES machine_st(id),
             FOREIGN KEY(operator_id) REFERENCES operator_st(id)
         );
@@ -218,6 +219,8 @@ void TelemetryDB::init_schema() {
 
     rename_column_if_present(db_, "suspension_st", "start_hhmm", "start_ts_ms");
     rename_column_if_present(db_, "suspension_st", "end_hhmm", "end_ts_ms");
+    rename_column_if_present(db_, "breakdown_st", "timestamp", "start_ts_ms");
+    add_column_if_missing(db_, "breakdown_st", "end_ts_ms INTEGER");
     add_column_if_missing(db_, "machine_st", "name TEXT");
     add_column_if_missing(db_, "machine_st", "serial TEXT");
     add_column_if_missing(db_, "machine_st", "created_ts_ms INTEGER");
@@ -231,6 +234,14 @@ void TelemetryDB::init_schema() {
         "ON suspension_st(machine_id) WHERE end_ts_ms IS NULL;";
     if (sqlite3_exec(db_, index_sql, nullptr, nullptr, &err) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] Suspension index creation failed: " << err << "\n";
+        sqlite3_free(err);
+    }
+
+    const char* breakdown_index_sql =
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_open_breakdown_machine "
+        "ON breakdown_st(machine_id) WHERE end_ts_ms IS NULL;";
+    if (sqlite3_exec(db_, breakdown_index_sql, nullptr, nullptr, &err) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] Breakdown index creation failed: " << err << "\n";
         sqlite3_free(err);
     }
 
@@ -252,9 +263,16 @@ bool TelemetryDB::prepare_statements() {
     std::lock_guard<std::mutex> lk(db_mtx_);
 
     const char* insert_breakdown_sql =
-        "INSERT INTO breakdown_st (machine_id, reason, operator_id, timestamp) VALUES (?, ?, ?, ?);";
+        "INSERT INTO breakdown_st (machine_id, reason, operator_id, start_ts_ms, end_ts_ms) VALUES (?, ?, ?, ?, ?);";
     if (sqlite3_prepare_v2(db_, insert_breakdown_sql, -1, &stmt_insert_breakdown_, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare insert_breakdown failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* pull_breakdown_sql =
+        "UPDATE breakdown_st SET end_ts_ms = ? WHERE machine_id = ? AND end_ts_ms IS NULL;";
+    if (sqlite3_prepare_v2(db_, pull_breakdown_sql, -1, &stmt_pull_breakdown_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare pull_breakdown failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
     }
 
@@ -352,6 +370,7 @@ bool TelemetryDB::prepare_statements() {
 void TelemetryDB::finalize_statements() {
     std::lock_guard<std::mutex> lk(db_mtx_);
     if (stmt_insert_breakdown_) { sqlite3_finalize(stmt_insert_breakdown_); stmt_insert_breakdown_ = nullptr; }
+    if (stmt_pull_breakdown_) { sqlite3_finalize(stmt_pull_breakdown_); stmt_pull_breakdown_ = nullptr; }
     if (stmt_insert_command_) { sqlite3_finalize(stmt_insert_command_); stmt_insert_command_ = nullptr; }
     if (stmt_insert_rejection_) { sqlite3_finalize(stmt_insert_rejection_); stmt_insert_rejection_ = nullptr; }
     if (stmt_insert_controller_) { sqlite3_finalize(stmt_insert_controller_); stmt_insert_controller_ = nullptr; }
@@ -834,28 +853,28 @@ bool TelemetryDB::seed_master_data() {
     if (!operation_exist(5)) if (!insert_operation(5, "packing")) return false;
 
     link_product_operation(1, 1, 5000, 10000);
-    link_product_operation(1, 2, 4000, 7000);
+ // link_product_operation(1, 2, 4000, 7000);
     link_product_operation(1, 3, 3000, 5000);
     link_product_operation(1, 4, 1000, 6000);
     link_product_operation(1, 5, 4000, 6000);
     link_product_operation(2, 1, 9000, 15000);
     link_product_operation(2, 2, 3000, 5000);
-    link_product_operation(2, 3, 5000, 8000);
+ // link_product_operation(2, 3, 5000, 8000);
     link_product_operation(2, 4, 1000, 3000);
     link_product_operation(2, 5, 3000, 4000);
     link_product_operation(3, 1, 6000, 7000);
-    link_product_operation(3, 2, 5000, 7000);
+ // link_product_operation(3, 2, 5000, 7000);
     link_product_operation(3, 3, 8000, 10000);
-    link_product_operation(3, 4, 4000, 6000);
+ // link_product_operation(3, 4, 4000, 6000);
     link_product_operation(3, 5, 2000, 5000);
-    link_product_operation(4, 1, 7000, 10000);
-    link_product_operation(4, 2, 5000, 8000);
+ // link_product_operation(4, 1, 7000, 10000);
+ // link_product_operation(4, 2, 5000, 8000);
     link_product_operation(4, 3, 7000, 9000);
     link_product_operation(4, 4, 4000, 7000);
     link_product_operation(4, 5, 8000, 14000);
     link_product_operation(5, 1, 20000, 30000);
-    link_product_operation(5, 2, 40000, 50000);
-    link_product_operation(5, 3, 50000, 60000);
+ // link_product_operation(5, 2, 40000, 50000);
+ // link_product_operation(5, 3, 50000, 60000);
     link_product_operation(5, 4, 60000, 70000);
     link_product_operation(5, 5, 300000, 360000);
 
@@ -886,6 +905,20 @@ bool TelemetryDB::has_open_suspension_locked(const std::string& machine_id) {
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] prepare open suspension lookup failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    sqlite3_bind_text(stmt, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
+    const bool exists = (sqlite3_step(stmt) == SQLITE_ROW);
+    sqlite3_finalize(stmt);
+    return exists;
+}
+
+bool TelemetryDB::has_open_breakdown_locked(const std::string& machine_id) {
+    const char* sql = "SELECT 1 FROM breakdown_st WHERE machine_id = ? AND end_ts_ms IS NULL LIMIT 1;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare open breakdown lookup failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
     }
 
@@ -947,16 +980,45 @@ void TelemetryDB::log_breakdown(const std::string& machine_id, const std::string
     if (!db_ || !stmt_insert_breakdown_) return;
     std::lock_guard<std::mutex> lk(db_mtx_);
     sqlite3_reset(stmt_insert_breakdown_);
+    sqlite3_clear_bindings(stmt_insert_breakdown_);
+
     sqlite3_bind_text(stmt_insert_breakdown_, 1, machine_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt_insert_breakdown_, 2, reason.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt_insert_breakdown_, 3, operator_id);
-    sqlite3_bind_int64(stmt_insert_breakdown_, 4, now_epoch());
+    sqlite3_bind_int64(stmt_insert_breakdown_, 4, now_epoch_ms());
+    sqlite3_bind_null(stmt_insert_breakdown_, 5);
+
     if (sqlite3_step(stmt_insert_breakdown_) != SQLITE_DONE) {
         std::cerr << "[TelemetryDB] log_breakdown failed: " << sqlite3_errmsg(db_) << "\n";
     }
     sqlite3_reset(stmt_insert_breakdown_);
+    sqlite3_clear_bindings(stmt_insert_breakdown_);
 }
 
+bool TelemetryDB::pull_breakdown(const std::string& machine_id){
+    if (!db_ || !stmt_pull_breakdown_) return false;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    if (!has_open_breakdown_locked(machine_id)) {
+        return false;
+    }
+
+    sqlite3_reset(stmt_pull_breakdown_);
+    sqlite3_clear_bindings(stmt_pull_breakdown_);
+
+    sqlite3_bind_int64(stmt_pull_breakdown_, 1, now_epoch_ms());
+    sqlite3_bind_text(stmt_pull_breakdown_, 2, machine_id.c_str(), -1, SQLITE_TRANSIENT);
+
+    const bool ok = (sqlite3_step(stmt_pull_breakdown_) == SQLITE_DONE && sqlite3_changes(db_) > 0);
+    if (!ok) {
+        std::cerr << "[TelemetryDB] pull_breakdown failed: " << sqlite3_errmsg(db_) << "\n";
+    }
+
+    sqlite3_reset(stmt_pull_breakdown_);
+    sqlite3_clear_bindings(stmt_pull_breakdown_);
+
+    return ok;
+}
 
 void TelemetryDB::log_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id) {
     
@@ -1022,21 +1084,7 @@ IDLE state, change the operation_id and only then you can resume the machine. sa
 But changing the "operator_id" doesn't require these steps as changing of that parameter does not affect the machine
 in any way. 
 
-TO DO:-
-
-Make new apis for changing the product/opeation for the machine (comment the old ones):-
-
-    1) Implememt 1 New API./edge:-
-        a) Pull_breakdown - If the machine went into breakdown state, then the operator can
-        pull it back into the running state once the issue is resolved. This API is pretty much
-        similar to the "pull_suspension" API, and will be operating on breakdown_st table.
-        The only difference is that the "pull_breakdown" will be also be taking the "reason" parameter,
-        which will be logged into the breakdown log for better understanding of the breakdown and for
-        the future reference.
-    
-    2) Fix or present the occilatiing state change from 0 -> 1 inside the terminal.
-
-
+ 
 Type of EVENTS for a machine : Breakdown and Suspension.
 
     Breakdown means the machine is down involuntarily due to some issue, and it needs maintenance.

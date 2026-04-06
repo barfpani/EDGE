@@ -496,7 +496,7 @@ bool Core::change_product(const std::string& machine_id, int product_id) {
     }
 
     const MachineState machine = get_effective_machine_state(machine_id);
-    if (machine.reported_state != Sim_state::IDLE || !machine.operation_id.has_value()) {
+    if (machine.reported_state == Sim_state::BREAKDOWN || !machine.operation_id.has_value()) {
         return false;
     }
 
@@ -538,7 +538,7 @@ bool Core::change_operation(const std::string& machine_id, int operation_id) {
     }
 
     const MachineState machine = get_effective_machine_state(machine_id);
-    if (machine.reported_state != Sim_state::IDLE || !machine.product_id.has_value()) {
+    if (machine.reported_state == Sim_state::BREAKDOWN || !machine.product_id.has_value()) {
         return false;
     }
 
@@ -625,6 +625,30 @@ bool Core::pull_suspension(const std::string& machine_id, int product_id, int op
     if (db_) {
         db_->pull_suspension(machine_meta->machine_id);
         db_->log_command(machine_meta->machine_id, "pull_suspension", reason, operator_id);
+    }
+    return true;
+}
+
+bool Core::pull_breakdown(const std::string& machine_id, int operator_id, const std::string& reason){
+    const auto machine_meta = resolve_machine_meta(machine_id);
+    if (!machine_meta.has_value()) {
+        return false;
+    }
+
+    const MachineState machine = get_effective_machine_state(machine_id);
+    if (machine.reported_state != Sim_state::BREAKDOWN) {
+        return false;
+    }
+
+    if (!send_state_change_request(machine_meta.value(), Sim_state::RUNNING, reason, operator_id)) {
+        return false;
+    }
+
+    if (db_) {
+        if (!db_->pull_breakdown(machine_meta->machine_id)) {
+            return false;
+        }
+        db_->log_command(machine_meta->machine_id, "pull_breakdown", reason, operator_id);
     }
     return true;
 }

@@ -111,6 +111,7 @@ public:
     bool put_suspension(const std::string& machine_id, const std::string& reason);
     bool pull_suspension(const std::string& machine_id);
     void log_breakdown(const std::string& machine_id, const std::string& reason, int operator_id);
+    bool pull_breakdown(const std::string& machine_id);
     void log_command(const std::string& machine_id, const std::string& command, const std::string& reason, int operator_id);
     void log_rejection(const std::string& machine_id, int operator_id, std::optional<int> product_id, std::optional<int> operation_id, uint64_t production_count, const std::string& reason, uint64_t rejection_ts_ms);
 
@@ -121,6 +122,7 @@ private:
     bool prepare_statements();
     void finalize_statements();
     bool has_open_suspension_locked(const std::string& machine_id);
+    bool has_open_breakdown_locked(const std::string& machine_id);
 
     sqlite3* db_ = nullptr;
     std::mutex db_mtx_;                 // protects sqlite and statement usage
@@ -142,6 +144,7 @@ private:
 
     // Historical logging statements.
     sqlite3_stmt* stmt_insert_breakdown_ = nullptr;
+    sqlite3_stmt* stmt_pull_breakdown_ = nullptr;
     sqlite3_stmt* stmt_insert_command_ = nullptr;
     sqlite3_stmt* stmt_insert_rejection_ = nullptr;
 };

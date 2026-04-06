@@ -125,15 +125,13 @@ void HTTPServer::register_routes() {
         try {
             const std::string machine_ref = req.matches[1];
             const auto body = json::parse(req.body);
-            if (!body.contains("new_product_id") || !body["new_product_id"].is_number_integer() ||
-                !body.contains("current_operation_id") || !body["current_operation_id"].is_number_integer()) {
-                set_json_error(res, 400, "missing or invalid new_product_id or current_operation_id");
+            if (!body.contains("new_product_id") || !body["new_product_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid new_product_id");
                 return;
             }
 
             const int new_product_id = body["new_product_id"].get<int>();
-            const int current_operation_id = body["current_operation_id"].get<int>();
-            if (!core_->change_product_operation(machine_ref, new_product_id, current_operation_id)) {
+            if (!core_->change_product(machine_ref, new_product_id)) {
                 set_json_error(res, 409, "Product change denied");
                 return;
             }
@@ -141,8 +139,7 @@ void HTTPServer::register_routes() {
             set_json(res, json{
                 {"message", "Product change confirmed"},
                 {"machine_id", machine_ref},
-                {"new_product_id", new_product_id},
-                {"current_operation_id", current_operation_id}
+                {"new_product_id", new_product_id}
             });
         } catch (const std::exception& e) {
             set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
@@ -153,15 +150,13 @@ void HTTPServer::register_routes() {
         try {
             const std::string machine_ref = req.matches[1];
             const auto body = json::parse(req.body);
-            if (!body.contains("new_operation_id") || !body["new_operation_id"].is_number_integer() ||
-                !body.contains("current_product_id") || !body["current_product_id"].is_number_integer()) {
-                set_json_error(res, 400, "missing or invalid new_operation_id or current_product_id");
+            if (!body.contains("new_operation_id") || !body["new_operation_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid new_operation_id");
                 return;
             }
 
             const int new_operation_id = body["new_operation_id"].get<int>();
-            const int current_product_id = body["current_product_id"].get<int>();
-            if (!core_->change_product_operation(machine_ref, current_product_id, new_operation_id)) {
+            if (!core_->change_operation(machine_ref, new_operation_id)) {
                 set_json_error(res, 409, "Operation change denied");
                 return;
             }
@@ -169,8 +164,7 @@ void HTTPServer::register_routes() {
             set_json(res, json{
                 {"message", "Operation change confirmed"},
                 {"machine_id", machine_ref},
-                {"new_operation_id", new_operation_id},
-                {"current_product_id", current_product_id}
+                {"new_operation_id", new_operation_id}
             });
         } catch (const std::exception& e) {
             set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
@@ -181,18 +175,18 @@ void HTTPServer::register_routes() {
         try {
             const std::string machine_ref = req.matches[1];
             const auto body = json::parse(req.body);
-            if (!body.contains("operator_id") || !body["operator_id"].is_number_integer()) {
-                set_json_error(res, 400, "missing or invalid operator_id");
+            if (!body.contains("new_operator_id") || !body["new_operator_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid new_operator_id");
                 return;
             }
-            if (!core_->change_operator(machine_ref, body["operator_id"].get<int>())) {
+            if (!core_->change_operator(machine_ref, body["new_operator_id"].get<int>())) {
                 set_json_error(res, 409, "Operator change denied");
                 return;
             }
             set_json(res, json{
                 {"message", "Operator change confirmed"},
                 {"machine_id", machine_ref},
-                {"operator_id", body["operator_id"].get<int>()}
+                {"new_operator_id", body["new_operator_id"].get<int>()}
             });
         } catch (const std::exception& e) {
             set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
@@ -285,6 +279,34 @@ void HTTPServer::register_routes() {
                 {"machine_id", machine_ref},
                 {"product_id", product_id},
                 {"operation_id", operation_id},
+                {"operator_id", operator_id},
+                {"reason", reason}
+            });
+        } catch (const std::exception& e) {
+            set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
+        }
+    });
+    
+    svr.Post(R"(/machines/([\w-]+)/pull_breakdown)", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const std::string machine_ref = req.matches[1];
+            const auto body = json::parse(req.body);
+            if (!body.contains("operator_id") || !body["operator_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid operator_id");
+                return;
+            }
+
+            const int operator_id = body["operator_id"].get<int>();
+            const std::string reason = body.value("reason", std::string("pull_breakdown"));
+
+            if (!core_->pull_breakdown(machine_ref, operator_id, reason)) {
+                set_json_error(res, 409, "Pull breakdown denied");
+                return;
+            }
+
+            set_json(res, json{
+                {"message", "Machine pulled from breakdown"},
+                {"machine_id", machine_ref},
                 {"operator_id", operator_id},
                 {"reason", reason}
             });
