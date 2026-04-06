@@ -482,19 +482,3 @@ This project is intentionally aligned with the current simulator contract, and a
 4. Some cleaner API shapes are intentionally commented out
 - `src/http_server.cpp` still contains commented route versions that reflect a more idealized API design
 - the active routes are the simulator-specific versions that match current behavior
-
-## Current Limitations
-
-- `CMakeLists.txt` still contains machine-specific local dependency paths
-- runtime state is not yet fully normalized into dedicated runtime tables
-- MQTT subscriptions are currently hardcoded to one controller serial
-- state-change responses are correlated in memory and use a fixed timeout
-- some server behavior is simulator-driven rather than domain-pure by design
-
-## Recommended Next Steps
-
-1. move dependency paths in `CMakeLists.txt` to a portable install/find-package setup
-2. move runtime-only machine fields into a dedicated runtime table
-3. generalize MQTT subscriptions to load controller serials from metadata instead of hardcoding them
-4. expose DB timing fields in the machine-detail API if they are operationally important
-5. replace simulator-specific compromises with cleaner domain APIs once the simulator contract is widened
