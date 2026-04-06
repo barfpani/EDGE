@@ -9,9 +9,14 @@ EDGE is a C++ edge server that sits between an HTTP client layer and an MQTT-bas
 
 This project is built around a simulator-first workflow. A lot of the behavior is intentionally shaped by how the current Python simulator behaves, especially around product/operation changes and machine state transitions.
 
+The repository now contains both sides of that flow:
+
+- the C++ edge server under `src/` and `include/`
+- the Python simulator under `simulator/`
+
 ## Architecture Overview
 
-The codebase is split into four main parts:
+The codebase is split into five main parts:
 
 1. `src/main.cpp`
 - process entrypoint
@@ -43,6 +48,36 @@ The codebase is split into four main parts:
 - seeds hard/master data
 - loads metadata into `Core`
 - logs suspensions, breakdowns, commands, and rejections
+
+6. `simulator/edgesim.py` / `simulator/simulator.toml`
+- Python machine/controller simulator
+- publishes retained machine telemetry over MQTT
+- listens for `config_request`
+- publishes `config_response`
+- simulates machine behavior, breakdowns, and control transitions using TOML config
+
+## Repository Layout
+
+```text
+.
+├── CMakeLists.txt
+├── README.md
+├── include/
+│   ├── core.h
+│   ├── http_server.h
+│   ├── mqtt_manager.h
+│   ├── telemetry_db.h
+│   └── httplib.h
+├── src/
+│   ├── core.cpp
+│   ├── http_server.cpp
+│   ├── main.cpp
+│   ├── mqtt_manager.cpp
+│   └── telemetry_db.cpp
+└── simulator/
+    ├── edgesim.py
+    └── simulator.toml
+```
 
 ## Runtime Model
 
@@ -395,6 +430,73 @@ By default the server:
 - opens `telemetry.db`
 - starts HTTP on port `8080`
 - connects to MQTT broker at `tcp://localhost:1883`
+
+## Simulator
+
+The simulator is now part of this repository under `simulator/`.
+
+Files:
+
+- `simulator/edgesim.py`
+- `simulator/simulator.toml`
+
+What it does:
+
+- simulates a controller and its machines
+- publishes retained `status`, `config_response`, and `breakdown_reason` messages
+- subscribes to per-machine `config_request`
+- applies config/state changes and emits new telemetry
+
+The current C++ server is explicitly aligned to this simulator contract.
+
+### Simulator config
+
+`simulator/simulator.toml` defines:
+
+- controller name and serial
+- MQTT broker connection
+- MQTT topic behavior
+- machine serials and machine names
+- publish frequency and retain flags
+
+The current checked-in simulator config includes at least:
+
+- controller serial `170X24024`
+- machine serials `HSE1` and `ASM1`
+
+Those values match the current server-side subscriptions and seeded metadata assumptions.
+
+### Run the simulator
+
+From the repo root:
+
+```bash
+python3 simulator/edgesim.py --config simulator/simulator.toml
+```
+
+If your local script entry arguments differ, check `simulator/edgesim.py --help`.
+
+## End-to-End Local Run Flow
+
+To run the full stack locally:
+
+1. start the MQTT broker on `localhost:1883`
+2. start the Python simulator from `simulator/`
+3. start the C++ edge server
+4. call the HTTP APIs against `localhost:8080`
+
+Typical order:
+
+```bash
+# terminal 1
+python3 simulator/edgesim.py --config simulator/simulator.toml
+
+# terminal 2
+./build/edge_server
+
+# terminal 3
+curl -s http://localhost:8080/machines | jq
+```
 
 ## Example API Calls
 
