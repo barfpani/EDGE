@@ -853,28 +853,28 @@ bool TelemetryDB::seed_master_data() {
     if (!operation_exist(5)) if (!insert_operation(5, "packing")) return false;
 
     link_product_operation(1, 1, 5000, 10000);
-    link_product_operation(1, 2, 4000, 7000);
+ // link_product_operation(1, 2, 4000, 7000);
     link_product_operation(1, 3, 3000, 5000);
     link_product_operation(1, 4, 1000, 6000);
     link_product_operation(1, 5, 4000, 6000);
     link_product_operation(2, 1, 9000, 15000);
     link_product_operation(2, 2, 3000, 5000);
-    link_product_operation(2, 3, 5000, 8000);
+ // link_product_operation(2, 3, 5000, 8000);
     link_product_operation(2, 4, 1000, 3000);
     link_product_operation(2, 5, 3000, 4000);
     link_product_operation(3, 1, 6000, 7000);
-    link_product_operation(3, 2, 5000, 7000);
+ // link_product_operation(3, 2, 5000, 7000);
     link_product_operation(3, 3, 8000, 10000);
-    link_product_operation(3, 4, 4000, 6000);
+ // link_product_operation(3, 4, 4000, 6000);
     link_product_operation(3, 5, 2000, 5000);
-    link_product_operation(4, 1, 7000, 10000);
-    link_product_operation(4, 2, 5000, 8000);
+ // link_product_operation(4, 1, 7000, 10000);
+ // link_product_operation(4, 2, 5000, 8000);
     link_product_operation(4, 3, 7000, 9000);
     link_product_operation(4, 4, 4000, 7000);
     link_product_operation(4, 5, 8000, 14000);
     link_product_operation(5, 1, 20000, 30000);
-    link_product_operation(5, 2, 40000, 50000);
-    link_product_operation(5, 3, 50000, 60000);
+ // link_product_operation(5, 2, 40000, 50000);
+ // link_product_operation(5, 3, 50000, 60000);
     link_product_operation(5, 4, 60000, 70000);
     link_product_operation(5, 5, 300000, 360000);
 
@@ -1084,18 +1084,7 @@ IDLE state, change the operation_id and only then you can resume the machine. sa
 But changing the "operator_id" doesn't require these steps as changing of that parameter does not affect the machine
 in any way. 
 
-TO DO:-
-
-
-    
-
-    1) Fix "last_update_ts_ms" and "last_config_ts_ms" in the machine_st table as they are not being updated at all
-    , The are showing time since epoch instead of the actual last update time and last config change time.
-    "last_update_ts_ms" should be updated whenever machine has any change or when simulator publishes telemetry at
-    the MQRTT. The "last_config_ts_ms" should be updated whenever there is a change in the machine configuration, 
-    such as change in the "product_id", "operation_id" or "operator_id".
-
-
+ 
 Type of EVENTS for a machine : Breakdown and Suspension.
 
     Breakdown means the machine is down involuntarily due to some issue, and it needs maintenance.

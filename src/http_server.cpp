@@ -175,18 +175,18 @@ void HTTPServer::register_routes() {
         try {
             const std::string machine_ref = req.matches[1];
             const auto body = json::parse(req.body);
-            if (!body.contains("operator_id") || !body["operator_id"].is_number_integer()) {
-                set_json_error(res, 400, "missing or invalid operator_id");
+            if (!body.contains("new_operator_id") || !body["new_operator_id"].is_number_integer()) {
+                set_json_error(res, 400, "missing or invalid new_operator_id");
                 return;
             }
-            if (!core_->change_operator(machine_ref, body["operator_id"].get<int>())) {
+            if (!core_->change_operator(machine_ref, body["new_operator_id"].get<int>())) {
                 set_json_error(res, 409, "Operator change denied");
                 return;
             }
             set_json(res, json{
                 {"message", "Operator change confirmed"},
                 {"machine_id", machine_ref},
-                {"operator_id", body["operator_id"].get<int>()}
+                {"new_operator_id", body["new_operator_id"].get<int>()}
             });
         } catch (const std::exception& e) {
             set_json_error(res, 400, std::string("Invalid JSON: ") + e.what());
