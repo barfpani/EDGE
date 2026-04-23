@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-widht, initial-scale=1.0" />
+    <title>EDGE Dashboard</title>
+    <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+    <div class = "app">
+        <header class = "topbar">
+            <div>
+                <h1>EDGE Dashboard</h1>
+                <p class = "sub"> Machine Control UI for EDGE server</p>
+            </div>
+
+            <div class = "topbar-actions">
+                <button id = "pingBtn"> Ping Server </button>
+                <button id = "refreshBtn"> Refresh Machines </button>
+                <span id = "serverStatus" class = "pill neutral" >Unknown</span>
+            </div>
+        </header>
+
+        <main class = "layout">
+            <section class = "panel machine-list-panel">
+                <div class = "panel-head">
+                    <h2> Machines </h2>
+                </div>
+                <div id = "machineList" class = "machine-list"></div>
+            </section>
+
+            <section class = "panel details-panel">
+                <div class = "panel-head">
+                    <h2> Machine Details</h2>
+                </div>
+
+                <div id = "emptyState" class = "empty-state">
+                    Select a machine to view details and actions.
+                </div>
+
+                <div id = "MachineDetails" class = "hidden">
+                    <div class = "details-grid" id = "detailsGrid"></div>
+
+                    <div class = "action-grid">
+                        <div class = "action-card">
+                            <h3> Change Product</h3>
+                            <input id = "NewProductId" type = "number" placeholder = "New product ID" />
+                            <button id = "ChangeProductBtn"> Update Product</button>
+                        </div>
+                        
+                        <div class = "action-card">
+                            <h3> Change Operation </h3>
+                            <input id = "NewOperationId" type = "number" placeholder = "New Operation ID" />
+                            <button id = "ChangeOperationBtn"> Update Operation </button>
+                        </div>
+
+                        <div class = "action-card">
+                            <h3> Change Operator </h3>
+                            <input id = "NewOperatorId" type = "number" placeholder = "New Operator ID" />
+                            <button id = "ChangeOperatorBtn"> Update Operator </button>
+                        </div>
+
+                        <div class = "action-card">
+                            <h3> Suspend </h3>
+                            <input id = "SuspendReason" type = "text" placeholder = "Suspend Reason" />
+                            <input id = "SuspendOperatorId" type = "number" placeholder = "Operator ID" />
+                            <button id = "SuspendBtn"> Suspend Machine </button>
+                        </div>
+
+                        <div class = "action-card">
+                            <h3> Pull Suspension </h3>
+                            <input id = "PullSuspensionProductId" type = "number" placeholder = "Product ID" />
+                            <input id = "PullSuspensionOperationId" type = "number" placeholder = "Operation ID" />
+                            <input id = "PullSuspensionOperatorId" type = "number" placeholder = "Operator ID" />
+                            <input id = "PullSuspensionReason" type = "text" placeholder = "Reason" />
+                            <button id = "PullSuspensionBtn"> Pull Suspension </button>
+                        </div>
+
+                        <div class = "action-card">
+                            <h3> Pull Breakdown </h3>
+                            <input id = "PullBreakdownOperatorId" type = "number" placeholder = "Operator ID" />
+                            <input id = "PullBreakdownReason" type = "text" placeholder = "Reason" />
+                            <button id = "PullBreakdownBtn"> Pull Breakdown </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class = "panel log-panel">
+                <div class = "panel-head">
+                    <h2> Response Log </h2>
+                    <button id = "ClearLogBtn"> Cleat </button>
+                </div>
+                <pre id = "logBox" class = "log-box"></pre>
+            </section>
+        </main>
+    </div>
+
+    <script src = "./app.js" ></script> 
+</body>
+</html>
