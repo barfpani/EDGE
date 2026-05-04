@@ -144,6 +144,15 @@ function activeMachineOrThrow(inputId) {
   return value;
 }
 
+function positiveIntegerFromInputOrThrow(inputId, fieldLabel) {
+  const rawValue = qs(inputId).value.trim();
+  const parsed = Number(rawValue);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`${fieldLabel} must be a positive integer`);
+  }
+  return parsed;
+}
+
 async function submitJson(path, payload) {
   const data = await api(path, {
     method: "POST",
@@ -200,7 +209,7 @@ function wireForms() {
     e.preventDefault();
     try {
       const machine = activeMachineOrThrow("#product_machine_id");
-      const newProductId = Number(qs("#new_product_id").value);
+      const newProductId = positiveIntegerFromInputOrThrow("#new_product_id", "Product ID");
       await submitPut(`/machines/${machine}/product`, { new_product_id: newProductId });
     } catch (err) {
       logTo("#response_body", `Product change failed: ${err.message}`);
@@ -211,7 +220,7 @@ function wireForms() {
     e.preventDefault();
     try {
       const machine = activeMachineOrThrow("#operation_machine_id");
-      const newOperationId = Number(qs("#new_operation_id").value);
+      const newOperationId = positiveIntegerFromInputOrThrow("#new_operation_id", "Operation ID");
       await submitPut(`/machines/${machine}/operation`, { new_operation_id: newOperationId });
     } catch (err) {
       logTo("#response_body", `Operation change failed: ${err.message}`);
@@ -222,7 +231,7 @@ function wireForms() {
     e.preventDefault();
     try {
       const machine = activeMachineOrThrow("#operator_machine_id");
-      const newOperatorId = Number(qs("#new_operator_id").value);
+      const newOperatorId = positiveIntegerFromInputOrThrow("#new_operator_id", "Operator ID");
       await submitPut(`/machines/${machine}/operator`, { new_operator_id: newOperatorId });
     } catch (err) {
       logTo("#response_body", `Operator change failed: ${err.message}`);
@@ -234,7 +243,7 @@ function wireForms() {
     try {
       const machine = activeMachineOrThrow("#suspend_machine_id");
       await submitJson(`/machines/${machine}/suspend`, {
-        operator_id: Number(qs("#suspend_operator_id").value),
+        operator_id: positiveIntegerFromInputOrThrow("#suspend_operator_id", "Operator ID"),
         reason: qs("#suspend_reason").value.trim(),
       });
     } catch (err) {
@@ -247,9 +256,9 @@ function wireForms() {
     try {
       const machine = activeMachineOrThrow("#pull_susp_machine_id");
       await submitJson(`/machines/${machine}/pull_suspension`, {
-        product_id: Number(qs("#pull_susp_product_id").value),
-        operation_id: Number(qs("#pull_susp_operation_id").value),
-        operator_id: Number(qs("#pull_susp_operator_id").value),
+        product_id: positiveIntegerFromInputOrThrow("#pull_susp_product_id", "Product ID"),
+        operation_id: positiveIntegerFromInputOrThrow("#pull_susp_operation_id", "Operation ID"),
+        operator_id: positiveIntegerFromInputOrThrow("#pull_susp_operator_id", "Operator ID"),
         reason: qs("#pull_susp_reason").value.trim(),
       });
     } catch (err) {
@@ -262,7 +271,7 @@ function wireForms() {
     try {
       const machine = activeMachineOrThrow("#pull_break_machine_id");
       await submitJson(`/machines/${machine}/pull_breakdown`, {
-        operator_id: Number(qs("#pull_break_operator_id").value),
+        operator_id: positiveIntegerFromInputOrThrow("#pull_break_operator_id", "Operator ID"),
         reason: qs("#pull_break_reason").value.trim(),
       });
     } catch (err) {
