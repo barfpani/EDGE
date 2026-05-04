@@ -40,6 +40,21 @@ TopicKind classify_topic(const std::string& topic) {
     }
     return TopicKind::Unknown;
 }
+
+const char* topic_kind_name(TopicKind kind) {
+    switch (kind) {
+        case TopicKind::Status: return "status";
+        case TopicKind::ConfigResponse: return "config_response";
+        case TopicKind::BreakdownReason: return "breakdown_reason";
+        case TopicKind::Unknown: return "unknown";
+    }
+    return "unknown";
+}
+
+uint64_t now_epoch_ms_u64() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
+}
 }
 
 //----------------- Callback Implementation -------------------
@@ -204,6 +219,26 @@ bool MQTTManager::extract_machine_id(const std::string& topic, std::string& out_
     return true;
 }
 
+void MQTTManager::push_recent_message(const RawMqttMessage& msg, const std::string& machine_id, const std::string& kind) {
+    std::lock_guard<std::mutex> lock(recent_messages_mtx_);
+    recent_messages_.push_back(RecentMqttMessage{
+        now_epoch_ms_u64(),
+        msg.topic,
+        machine_id,
+        kind,
+        msg.payload
+    });
+
+    while (recent_messages_.size() > kMaxRecentMessages) {
+        recent_messages_.pop_front();
+    }
+}
+
+std::vector<RecentMqttMessage> MQTTManager::get_recent_messages() const {
+    std::lock_guard<std::mutex> lock(recent_messages_mtx_);
+    return std::vector<RecentMqttMessage>(recent_messages_.begin(), recent_messages_.end());
+}
+
 // --------The main working loop--------
 
 void MQTTManager::process_loop(){
@@ -231,17 +266,23 @@ void MQTTManager::process_loop(){
         try{
             const std:: string topic = msg.topic;
             const std:: string payload = msg.payload;
+            const TopicKind kind = classify_topic(topic);
+
+            std::string machine_id;
+            if (!extract_machine_id(topic, machine_id)) {
+                machine_id = "";
+            }
+
+            push_recent_message(msg, machine_id, topic_kind_name(kind));
 
             auto j = json::parse(payload);
 
-            // Extracting machine_id from the topic
-            std::string machine_id;
-            if(!extract_machine_id(topic, machine_id)){
+            if (machine_id.empty()) {
                 std::cerr << "[MQTT] Invalid topic: " << topic << "\n";
-                continue; // ignoring invalid topic
+                continue;
             }
 
-            switch (classify_topic(topic)) {
+            switch (kind) {
                 case TopicKind::ConfigResponse: {
                     const std::string request_id = j.value("request_id", std::string{});
                     const int response_code = j.value("response", -1);
