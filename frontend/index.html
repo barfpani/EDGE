@@ -1,101 +1,164 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-widht, initial-scale=1.0" />
-    <title>EDGE Dashboard</title>
-    <link rel="stylesheet" href="./style.css" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EDGE Console</title>
+  <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-    <div class = "app">
-        <header class = "topbar">
-            <div>
-                <h1>EDGE Dashboard</h1>
-                <p class = "sub"> Machine Control UI for EDGE server</p>
+  <div class="app-shell">
+    <section id="panel_observation">
+      <div class="bar_title">Observation Panel</div>
+
+      <div id="section_table">
+        <div id="tabs_observation" class="tabs">
+          <button class="tab selected" data-view="machines">Machines</button>
+          <button class="tab" data-view="mqtt">MQTT Feed</button>
+          <button class="tab" data-view="machine_detail">Selected Machine</button>
+        </div>
+
+        <div id="views">
+          <div id="view_machines" class="view active">
+            <table id="machines_table">
+              <thead>
+                <tr>
+                  <th>Serial</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+
+          <div id="view_mqtt" class="view">
+            <div id="mqtt_feed" class="feed-box"></div>
+          </div>
+
+          <div id="view_machine_detail" class="view">
+            <div id="machine_detail_box" class="detail-box">
+              Select a machine to see details.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="section_updates">
+        <div class="heading-row">
+          <p>HTTP Responses</p>
+          <button id="btn_clear_updates">Clear</button>
+        </div>
+        <div id="updates_body"></div>
+      </div>
+    </section>
+
+    <section id="panel_controls">
+      <div class="bar_title">Control Panel</div>
+
+      <div id="section_request">
+        <div id="tabs_controls" class="tabs">
+          <button class="tab selected" data-form="machine_actions">Machine Actions</button>
+        </div>
+
+        <div id="request_forms">
+          <div id="form_machine_actions" class="forms active">
+            <button class="accordion">Change Product</button>
+            <div class="form_panel">
+              <form id="form_change_product">
+                <label>Machine Serial</label>
+                <input type="text" id="product_machine_id" required />
+                <label>New Product ID</label>
+                <input type="number" id="new_product_id" required />
+                <button type="submit">Submit</button>
+              </form>
             </div>
 
-            <div class = "topbar-actions">
-                <button id = "pingBtn"> Ping Server </button>
-                <button id = "refreshBtn"> Refresh Machines </button>
-                <span id = "serverStatus" class = "pill neutral" >Unknown</span>
+            <button class="accordion">Change Operation</button>
+            <div class="form_panel">
+              <form id="form_change_operation">
+                <label>Machine Serial</label>
+                <input type="text" id="operation_machine_id" required />
+                <label>New Operation ID</label>
+                <input type="number" id="new_operation_id" required />
+                <button type="submit">Submit</button>
+              </form>
             </div>
-        </header>
 
-        <main class = "layout">
-            <section class = "panel machine-list-panel">
-                <div class = "panel-head">
-                    <h2> Machines </h2>
-                </div>
-                <div id = "machineList" class = "machine-list"></div>
-            </section>
+            <button class="accordion">Change Operator</button>
+            <div class="form_panel">
+              <form id="form_change_operator">
+                <label>Machine Serial</label>
+                <input type="text" id="operator_machine_id" required />
+                <label>New Operator ID</label>
+                <input type="number" id="new_operator_id" required />
+                <button type="submit">Submit</button>
+              </form>
+            </div>
 
-            <section class = "panel details-panel">
-                <div class = "panel-head">
-                    <h2> Machine Details</h2>
-                </div>
+            <button class="accordion">Suspend Machine</button>
+            <div class="form_panel">
+              <form id="form_suspend_machine">
+                <label>Machine Serial</label>
+                <input type="text" id="suspend_machine_id" required />
+                <label>Operator ID</label>
+                <input type="number" id="suspend_operator_id" required />
+                <label>Reason</label>
+                <input type="text" id="suspend_reason" required />
+                <button type="submit">Submit</button>
+              </form>
+            </div>
 
-                <div id = "emptyState" class = "empty-state">
-                    Select a machine to view details and actions.
-                </div>
+            <button class="accordion">Pull Suspension</button>
+            <div class="form_panel">
+              <form id="form_pull_suspension">
+                <label>Machine Serial</label>
+                <input type="text" id="pull_susp_machine_id" required />
+                <label>Product ID</label>
+                <input type="number" id="pull_susp_product_id" required />
+                <label>Operation ID</label>
+                <input type="number" id="pull_susp_operation_id" required />
+                <label>Operator ID</label>
+                <input type="number" id="pull_susp_operator_id" required />
+                <label>Reason</label>
+                <input type="text" id="pull_susp_reason" required />
+                <button type="submit">Submit</button>
+              </form>
+            </div>
 
-                <div id = "MachineDetails" class = "hidden">
-                    <div class = "details-grid" id = "detailsGrid"></div>
+            <button class="accordion">Pull Breakdown</button>
+            <div class="form_panel">
+              <form id="form_pull_breakdown">
+                <label>Machine Serial</label>
+                <input type="text" id="pull_break_machine_id" required />
+                <label>Operator ID</label>
+                <input type="number" id="pull_break_operator_id" required />
+                <label>Reason</label>
+                <input type="text" id="pull_break_reason" required />
+                <button type="submit">Submit</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
 
-                    <div class = "action-grid">
-                        <div class = "action-card">
-                            <h3> Change Product</h3>
-                            <input id = "NewProductId" type = "number" placeholder = "New product ID" />
-                            <button id = "ChangeProductBtn"> Update Product</button>
-                        </div>
-                        
-                        <div class = "action-card">
-                            <h3> Change Operation </h3>
-                            <input id = "NewOperationId" type = "number" placeholder = "New Operation ID" />
-                            <button id = "ChangeOperationBtn"> Update Operation </button>
-                        </div>
+      <div id="section_response">
+        <div class="heading-row">
+          <p>Actions</p>
+          <button id="btn_ping">Ping</button>
+        </div>
+        <div id="response_body"></div>
+      </div>
+    </section>
 
-                        <div class = "action-card">
-                            <h3> Change Operator </h3>
-                            <input id = "NewOperatorId" type = "number" placeholder = "New Operator ID" />
-                            <button id = "ChangeOperatorBtn"> Update Operator </button>
-                        </div>
+    <footer id="bar_status">
+      <div id="app_title">EDGE Console</div>
+      <div id="app_metadata">
+        <div class="element" id="status_server">SERVER - UNKNOWN</div>
+        <div class="element" id="status_selected">SELECTED - NONE</div>
+      </div>
+    </footer>
+  </div>
 
-                        <div class = "action-card">
-                            <h3> Suspend </h3>
-                            <input id = "SuspendReason" type = "text" placeholder = "Suspend Reason" />
-                            <input id = "SuspendOperatorId" type = "number" placeholder = "Operator ID" />
-                            <button id = "SuspendBtn"> Suspend Machine </button>
-                        </div>
-
-                        <div class = "action-card">
-                            <h3> Pull Suspension </h3>
-                            <input id = "PullSuspensionProductId" type = "number" placeholder = "Product ID" />
-                            <input id = "PullSuspensionOperationId" type = "number" placeholder = "Operation ID" />
-                            <input id = "PullSuspensionOperatorId" type = "number" placeholder = "Operator ID" />
-                            <input id = "PullSuspensionReason" type = "text" placeholder = "Reason" />
-                            <button id = "PullSuspensionBtn"> Pull Suspension </button>
-                        </div>
-
-                        <div class = "action-card">
-                            <h3> Pull Breakdown </h3>
-                            <input id = "PullBreakdownOperatorId" type = "number" placeholder = "Operator ID" />
-                            <input id = "PullBreakdownReason" type = "text" placeholder = "Reason" />
-                            <button id = "PullBreakdownBtn"> Pull Breakdown </button>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <section class = "panel log-panel">
-                <div class = "panel-head">
-                    <h2> Response Log </h2>
-                    <button id = "ClearLogBtn"> Cleat </button>
-                </div>
-                <pre id = "logBox" class = "log-box"></pre>
-            </section>
-        </main>
-    </div>
-
-    <script src = "./app.js" ></script> 
+  <script src="./app.js"></script>
 </body>
 </html>

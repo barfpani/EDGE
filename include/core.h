@@ -63,6 +63,14 @@ struct ProductOperationMeta {
     int breakdown_time_ms = 0;
 };
 
+struct RecentMqttMessage {
+    uint64_t received_ts_ms = 0;
+    std::string topic;
+    std::string machine_serial;
+    std::string kind;
+    std::string payload;
+};
+
 //Machine runtime state
 struct MachineState{
 
@@ -138,6 +146,7 @@ public:
     bool get_machine_state(const std::string& machine_id, MachineState& out) const;
     bool has_machine(const std::string& machine_ref) const;
     std::vector<MachineState> get_all_machines() const;
+    std::vector<RecentMqttMessage> get_recent_mqtt_messages() const;
 
     bool change_product(const std::string& machine_id, int product_id);
     bool change_operator(const std::string& machine_id, int operator_id);

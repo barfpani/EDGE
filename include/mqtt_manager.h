@@ -52,6 +52,7 @@ public:
     //runtime API
     void subscribe(const std::string& topic);
     void publish(const std::string& topic, const std::string& payload, const std::string& reason);
+    std::vector<RecentMqttMessage> get_recent_messages() const;
 
     // wiring to DB
     void set_db(TelemetryDB* db) { db_ = db; }
@@ -75,6 +76,7 @@ private:
     bool connect_loop();                //reconnect loop will run in background thread
     void setup_callbacks();
     void setup_subscriptions();
+    void push_recent_message(const RawMqttMessage& msg, const std::string& machine_id, const std::string& kind);
 
     // simulator helpers
 
@@ -105,6 +107,10 @@ private:
     std::mutex queue_mtx_;
     std::condition_variable queue_cv_;
     std::deque<RawMqttMessage> queue_;
+
+    mutable std::mutex recent_messages_mtx_;
+    std::deque<RecentMqttMessage> recent_messages_;
+    static constexpr std::size_t kMaxRecentMessages = 100;
 
     //callback object (non-static)
     class Callback;

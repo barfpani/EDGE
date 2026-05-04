@@ -43,6 +43,16 @@ json machine_detail_json(const MachineState& machine) {
         {"operator_id", machine.operator_id}
     };
 }
+
+json mqtt_message_json(const RecentMqttMessage& message) {
+    return json{
+        {"received_ts_ms", message.received_ts_ms},
+        {"topic", message.topic},
+        {"machine_serial", message.machine_serial},
+        {"kind", message.kind},
+        {"payload", message.payload}
+    };
+}
 }
 
 HTTPServer::HTTPServer(Core* core)
@@ -53,6 +63,16 @@ HTTPServer::~HTTPServer() {
 }
 
 void HTTPServer::register_routes() {
+    svr.set_default_headers({
+        {"Access-Control-Allow-Origin", "*"},
+        {"Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS"},
+        {"Access-Control-Allow-Headers", "Content-Type"}
+    });
+
+    svr.Options(R"(.*)", [](const httplib::Request&, httplib::Response& res) {
+        res.status = 204;
+    });
+
     svr.Get("/ping", [](const httplib::Request&, httplib::Response& res) {
         set_json(res, json{{"status", "ok"}});
     });
@@ -72,6 +92,14 @@ void HTTPServer::register_routes() {
             return;
         }
         set_json(res, machine_detail_json(machine));
+    });
+
+    svr.Get("/mqtt/messages", [this](const httplib::Request&, httplib::Response& res) {
+        json out = json::array();
+        for (const auto& message : core_->get_recent_mqtt_messages()) {
+            out.push_back(mqtt_message_json(message));
+        }
+        set_json(res, out);
     });
 
     /*

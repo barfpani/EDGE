@@ -310,6 +310,13 @@ std::vector<MachineState> Core::get_all_machines() const {
     return all;
 }
 
+std::vector<RecentMqttMessage> Core::get_recent_mqtt_messages() const {
+    if (!mqtt_) {
+        return {};
+    }
+    return mqtt_->get_recent_messages();
+}
+
 std::shared_ptr<PendingStateChange> Core::create_pending_state_change(
     const std::string& request_id,
     const std::string& machine_id,
