@@ -208,6 +208,14 @@ void TelemetryDB::init_schema() {
             FOREIGN KEY(product_id) REFERENCES product_st(id),
             FOREIGN KEY(operation_id) REFERENCES operation_st(id)
         );
+        CREATE TABLE IF NOT EXISTS users_st (
+            google_subject TEXT PRIMARY KEY,
+            email TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'pending',
+            active INTEGER NOT NULL DEFAULT 0,
+            created_ts_ms INTEGER NOT NULL,
+            updated_ts_ms INTEGER NOT NULL
+        );
     )sql";
 
     char* err = nullptr;
@@ -242,6 +250,22 @@ void TelemetryDB::init_schema() {
         "ON breakdown_st(machine_id) WHERE end_ts_ms IS NULL;";
     if (sqlite3_exec(db_, breakdown_index_sql, nullptr, nullptr, &err) != SQLITE_OK) {
         std::cerr << "[TelemetryDB] Breakdown index creation failed: " << err << "\n";
+        sqlite3_free(err);
+    }
+
+    // users_st – created after any potential schema-only DB (safe to run always)
+    const char* users_schema_sql = R"sql(
+        CREATE TABLE IF NOT EXISTS users_st (
+            google_subject TEXT PRIMARY KEY,
+            email TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'pending',
+            active INTEGER NOT NULL DEFAULT 0,
+            created_ts_ms INTEGER NOT NULL,
+            updated_ts_ms INTEGER NOT NULL
+        );
+    )sql";
+    if (sqlite3_exec(db_, users_schema_sql, nullptr, nullptr, &err) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] users_st creation failed: " << err << "\n";
         sqlite3_free(err);
     }
 
@@ -363,7 +387,57 @@ bool TelemetryDB::prepare_statements() {
         std::cerr << "[TelemetryDB] prepare link_suspension_plan_machine failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
     }       
- 
+
+    // ── User / auth statements ───────────────────────────────────────────────
+    const char* upsert_user_sql =
+        "INSERT INTO users_st (google_subject, email, role, active, created_ts_ms, updated_ts_ms) "
+        "VALUES (?, ?, 'pending', 0, ?, ?) "
+        "ON CONFLICT(google_subject) DO UPDATE SET "
+        "    email = excluded.email, "
+        "    updated_ts_ms = excluded.updated_ts_ms "
+        "WHERE users_st.email != excluded.email;";
+    if (sqlite3_prepare_v2(db_, upsert_user_sql, -1, &stmt_upsert_user_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare upsert_user failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* get_user_sql =
+        "SELECT google_subject, email, role, active, created_ts_ms, updated_ts_ms "
+        "FROM users_st WHERE google_subject = ?;";
+    if (sqlite3_prepare_v2(db_, get_user_sql, -1, &stmt_get_user_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare get_user failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* get_user_by_email_sql =
+        "SELECT google_subject, email, role, active, created_ts_ms, updated_ts_ms "
+        "FROM users_st WHERE email = ? LIMIT 1;";
+    if (sqlite3_prepare_v2(db_, get_user_by_email_sql, -1, &stmt_get_user_by_email_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare get_user_by_email failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* set_user_role_sql =
+        "UPDATE users_st SET role = ?, updated_ts_ms = ? WHERE google_subject = ?;";
+    if (sqlite3_prepare_v2(db_, set_user_role_sql, -1, &stmt_set_user_role_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare set_user_role failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* set_user_active_sql =
+        "UPDATE users_st SET active = ?, updated_ts_ms = ? WHERE google_subject = ?;";
+    if (sqlite3_prepare_v2(db_, set_user_active_sql, -1, &stmt_set_user_active_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare set_user_active failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
+    const char* deactivate_user_sql =
+        "UPDATE users_st SET active = 0, updated_ts_ms = ? WHERE google_subject = ?;";
+    if (sqlite3_prepare_v2(db_, deactivate_user_sql, -1, &stmt_deactivate_user_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare deactivate_user failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
     return true;
 }
 
@@ -383,6 +457,12 @@ void TelemetryDB::finalize_statements() {
     if (stmt_pull_suspension_) { sqlite3_finalize(stmt_pull_suspension_); stmt_pull_suspension_ = nullptr; }
     if (stmt_insert_suspension_plan_) { sqlite3_finalize(stmt_insert_suspension_plan_); stmt_insert_suspension_plan_ = nullptr; }
     if (stmt_link_suspension_plan_machine_) {sqlite3_finalize(stmt_link_suspension_plan_machine_); stmt_link_suspension_plan_machine_ = nullptr;}
+    if (stmt_upsert_user_)          { sqlite3_finalize(stmt_upsert_user_);          stmt_upsert_user_          = nullptr; }
+    if (stmt_get_user_)             { sqlite3_finalize(stmt_get_user_);             stmt_get_user_             = nullptr; }
+    if (stmt_get_user_by_email_)    { sqlite3_finalize(stmt_get_user_by_email_);    stmt_get_user_by_email_    = nullptr; }
+    if (stmt_set_user_role_)        { sqlite3_finalize(stmt_set_user_role_);        stmt_set_user_role_        = nullptr; }
+    if (stmt_set_user_active_)      { sqlite3_finalize(stmt_set_user_active_);      stmt_set_user_active_      = nullptr; }
+    if (stmt_deactivate_user_)      { sqlite3_finalize(stmt_deactivate_user_);      stmt_deactivate_user_      = nullptr; }
 }
 
 // Static data operations (Controllers, Machines, Operators, Products, Operations, Product-Operation mapping)
@@ -1063,6 +1143,277 @@ void TelemetryDB::log_rejection(const std::string& machine_id, int operator_id, 
     }
     sqlite3_reset(stmt_insert_rejection_);
     sqlite3_clear_bindings(stmt_insert_rejection_);
+}
+
+// ─── User / Auth management ──────────────────────────────────────────────────
+
+namespace {
+// Convenience: epoch ms for user operations
+inline uint64_t user_now_ms() {
+    using namespace std::chrono;
+    return static_cast<uint64_t>(
+        duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
+}
+
+UserRecord read_user_row(sqlite3_stmt* stmt) {
+    auto col_text = [](sqlite3_stmt* s, int i) -> std::string {
+        const unsigned char* t = sqlite3_column_text(s, i);
+        return t ? reinterpret_cast<const char*>(t) : "";
+    };
+    UserRecord u;
+    u.google_subject = col_text(stmt, 0);
+    u.email          = col_text(stmt, 1);
+    u.role           = col_text(stmt, 2);
+    u.active         = sqlite3_column_int(stmt, 3) != 0;
+    u.created_ts_ms  = static_cast<uint64_t>(sqlite3_column_int64(stmt, 4));
+    u.updated_ts_ms  = static_cast<uint64_t>(sqlite3_column_int64(stmt, 5));
+    return u;
+}
+} // namespace
+
+std::optional<UserRecord> TelemetryDB::get_user(const std::string& google_subject) {
+    if (!db_ || !stmt_get_user_) return std::nullopt;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_get_user_);
+    sqlite3_bind_text(stmt_get_user_, 1, google_subject.c_str(), -1, SQLITE_TRANSIENT);
+
+    if (sqlite3_step(stmt_get_user_) != SQLITE_ROW) {
+        return std::nullopt;
+    }
+
+    return read_user_row(stmt_get_user_);
+}
+
+std::optional<UserRecord> TelemetryDB::get_user_by_email(const std::string& email) {
+    if (!db_ || !stmt_get_user_by_email_) return std::nullopt;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_get_user_by_email_);
+    sqlite3_bind_text(stmt_get_user_by_email_, 1, email.c_str(), -1, SQLITE_TRANSIENT);
+
+    if (sqlite3_step(stmt_get_user_by_email_) != SQLITE_ROW) {
+        return std::nullopt;
+    }
+
+    return read_user_row(stmt_get_user_by_email_);
+}
+
+UserRecord TelemetryDB::register_or_update_user(const std::string& google_subject,
+                                               const std::string& email) {
+    uint64_t ts = user_now_ms();
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    // 1. Check if user already exists by google_subject
+    if (stmt_get_user_) {
+        sqlite3_reset(stmt_get_user_);
+        sqlite3_bind_text(stmt_get_user_, 1, google_subject.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt_get_user_) == SQLITE_ROW) {
+            UserRecord existing = read_user_row(stmt_get_user_);
+            // If email changed, update it
+            if (existing.email != email) {
+                const char* upd_sql = "UPDATE users_st SET email = ?, updated_ts_ms = ? WHERE google_subject = ?;";
+                sqlite3_stmt* upd_stmt = nullptr;
+                if (sqlite3_prepare_v2(db_, upd_sql, -1, &upd_stmt, nullptr) == SQLITE_OK) {
+                    sqlite3_bind_text(upd_stmt, 1, email.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_int64(upd_stmt, 2, static_cast<sqlite3_int64>(ts));
+                    sqlite3_bind_text(upd_stmt, 3, google_subject.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_step(upd_stmt);
+                    sqlite3_finalize(upd_stmt);
+                    existing.email = email;
+                    existing.updated_ts_ms = ts;
+                }
+            }
+            return existing;
+        }
+    }
+
+    // 2. Check if this email was pre-registered (e.g. bootstrapped admin with dummy subject)
+    if (stmt_get_user_by_email_) {
+        sqlite3_reset(stmt_get_user_by_email_);
+        sqlite3_bind_text(stmt_get_user_by_email_, 1, email.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt_get_user_by_email_) == SQLITE_ROW) {
+            UserRecord pre = read_user_row(stmt_get_user_by_email_);
+            // If the record had a temporary or dummy subject, link it to the actual google_subject
+            if (pre.google_subject != google_subject) {
+                const char* link_sql = "UPDATE users_st SET google_subject = ?, updated_ts_ms = ? WHERE google_subject = ?;";
+                sqlite3_stmt* link_stmt = nullptr;
+                if (sqlite3_prepare_v2(db_, link_sql, -1, &link_stmt, nullptr) == SQLITE_OK) {
+                    sqlite3_bind_text(link_stmt, 1, google_subject.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_int64(link_stmt, 2, static_cast<sqlite3_int64>(ts));
+                    sqlite3_bind_text(link_stmt, 3, pre.google_subject.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_step(link_stmt);
+                    sqlite3_finalize(link_stmt);
+                    pre.google_subject = google_subject;
+                    pre.updated_ts_ms = ts;
+                    return pre;
+                }
+            }
+            return pre;
+        }
+    }
+
+    // 3. Brand new unknown user: insert as 'pending' with active=0 (NO viewer access)
+    if (stmt_upsert_user_) {
+        sqlite3_reset(stmt_upsert_user_);
+        sqlite3_bind_text(stmt_upsert_user_, 1, google_subject.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt_upsert_user_, 2, email.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt_upsert_user_, 3, static_cast<sqlite3_int64>(ts));
+        sqlite3_bind_int64(stmt_upsert_user_, 4, static_cast<sqlite3_int64>(ts));
+        sqlite3_step(stmt_upsert_user_);
+    }
+
+    UserRecord created;
+    created.google_subject = google_subject;
+    created.email = email;
+    created.role = "pending";
+    created.active = false;
+    created.created_ts_ms = ts;
+    created.updated_ts_ms = ts;
+    return created;
+}
+
+bool TelemetryDB::bootstrap_admin(const std::string& email) {
+    if (!db_ || email.empty()) return false;
+    uint64_t ts = user_now_ms();
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    // Check if user exists by email
+    const char* find_sql = "SELECT google_subject, role, active FROM users_st WHERE email = ? LIMIT 1;";
+    sqlite3_stmt* find_stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, find_sql, -1, &find_stmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+    sqlite3_bind_text(find_stmt, 1, email.c_str(), -1, SQLITE_TRANSIENT);
+
+    if (sqlite3_step(find_stmt) == SQLITE_ROW) {
+        // User already in database, promote to admin and active=1 if not already
+        const unsigned char* subj = sqlite3_column_text(find_stmt, 0);
+        std::string subject = subj ? reinterpret_cast<const char*>(subj) : "";
+        sqlite3_finalize(find_stmt);
+
+        const char* upd_sql = "UPDATE users_st SET role = 'admin', active = 1, updated_ts_ms = ? WHERE google_subject = ?;";
+        sqlite3_stmt* upd_stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, upd_sql, -1, &upd_stmt, nullptr) != SQLITE_OK) {
+            return false;
+        }
+        sqlite3_bind_int64(upd_stmt, 1, static_cast<sqlite3_int64>(ts));
+        sqlite3_bind_text(upd_stmt, 2, subject.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_step(upd_stmt);
+        sqlite3_finalize(upd_stmt);
+        std::cout << "[TelemetryDB] Bootstrapped existing user " << email << " (" << subject << ") as admin\n";
+        return true;
+    }
+    sqlite3_finalize(find_stmt);
+
+    // User not yet registered: pre-provision by email with placeholder subject "pending:" + email
+    std::string placeholder_subject = "bootstrap:" + email;
+    const char* ins_sql = "INSERT OR REPLACE INTO users_st (google_subject, email, role, active, created_ts_ms, updated_ts_ms) "
+                          "VALUES (?, ?, 'admin', 1, ?, ?);";
+    sqlite3_stmt* ins_stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, ins_sql, -1, &ins_stmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+    sqlite3_bind_text(ins_stmt, 1, placeholder_subject.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(ins_stmt, 2, email.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(ins_stmt, 3, static_cast<sqlite3_int64>(ts));
+    sqlite3_bind_int64(ins_stmt, 4, static_cast<sqlite3_int64>(ts));
+    int rc = sqlite3_step(ins_stmt);
+    sqlite3_finalize(ins_stmt);
+
+    if (rc == SQLITE_DONE) {
+        std::cout << "[TelemetryDB] Pre-provisioned initial admin: " << email << "\n";
+        return true;
+    }
+    return false;
+}
+
+bool TelemetryDB::set_user_active(const std::string& google_subject, bool active) {
+    if (!db_ || !stmt_set_user_active_) return false;
+    uint64_t ts = user_now_ms();
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_set_user_active_);
+    sqlite3_bind_int  (stmt_set_user_active_, 1, active ? 1 : 0);
+    sqlite3_bind_int64(stmt_set_user_active_, 2, static_cast<sqlite3_int64>(ts));
+    sqlite3_bind_text (stmt_set_user_active_, 3, google_subject.c_str(), -1, SQLITE_TRANSIENT);
+
+    int rc = sqlite3_step(stmt_set_user_active_);
+    if (rc != SQLITE_DONE) {
+        std::cerr << "[TelemetryDB] set_user_active failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+    return sqlite3_changes(db_) > 0;
+}
+
+bool TelemetryDB::set_user_role(const std::string& google_subject,
+                                 const std::string& role) {
+                                     if (!db_ || !stmt_set_user_role_) return false;
+    uint64_t ts = user_now_ms();
+    std::lock_guard<std::mutex> lk(db_mtx_);
+    
+    sqlite3_reset(stmt_set_user_role_);
+    sqlite3_bind_text (stmt_set_user_role_, 1, role.c_str(),           -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt_set_user_role_, 2, static_cast<sqlite3_int64>(ts));
+    sqlite3_bind_text (stmt_set_user_role_, 3, google_subject.c_str(), -1, SQLITE_TRANSIENT);
+    
+    int rc = sqlite3_step(stmt_set_user_role_);
+    if (rc != SQLITE_DONE) {
+        std::cerr << "[TelemetryDB] set_user_role failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+    return sqlite3_changes(db_) > 0;   // false if google_subject didn't exist
+}
+
+bool TelemetryDB::deactivate_user(const std::string& google_subject) {
+    if (!db_ || !stmt_deactivate_user_) return false;
+    uint64_t ts = user_now_ms();
+    std::lock_guard<std::mutex> lk(db_mtx_);
+    
+    sqlite3_reset(stmt_deactivate_user_);
+    sqlite3_bind_int64(stmt_deactivate_user_, 1, static_cast<sqlite3_int64>(ts));
+    sqlite3_bind_text (stmt_deactivate_user_, 2, google_subject.c_str(), -1, SQLITE_TRANSIENT);
+    
+    int rc = sqlite3_step(stmt_deactivate_user_);
+    if (rc != SQLITE_DONE) {
+        std::cerr << "[TelemetryDB] deactivate_user failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+    return sqlite3_changes(db_) > 0;
+}
+
+std::vector<UserRecord> TelemetryDB::list_users() {
+    std::vector<UserRecord> result;
+    if (!db_) return result;
+    
+    const char* sql =
+    "SELECT google_subject, email, role, active, created_ts_ms, updated_ts_ms "
+    "FROM users_st ORDER BY created_ts_ms ASC;";
+    sqlite3_stmt* stmt = nullptr;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+    
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] list_users prepare failed: " << sqlite3_errmsg(db_) << "\n";
+        return result;
+    }
+    
+    auto col_text = [](sqlite3_stmt* s, int i) -> std::string {
+        const unsigned char* t = sqlite3_column_text(s, i);
+        return t ? reinterpret_cast<const char*>(t) : "";
+    };
+    
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        UserRecord u;
+        u.google_subject = col_text(stmt, 0);
+        u.email          = col_text(stmt, 1);
+        u.role           = col_text(stmt, 2);
+        u.active         = sqlite3_column_int(stmt, 3) != 0;
+        u.created_ts_ms  = static_cast<uint64_t>(sqlite3_column_int64(stmt, 4));
+        u.updated_ts_ms  = static_cast<uint64_t>(sqlite3_column_int64(stmt, 5));
+        result.push_back(std::move(u));
+    }
+    sqlite3_finalize(stmt);
+    return result;
 }
 
 /* 

@@ -11,6 +11,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_definitions(-DCPPHTTPLIB_REGEX_SUPPORT)
 
 # ───────────────────────────────────────────
+# Find packages
+# ───────────────────────────────────────────
+find_package(OpenSSL REQUIRED)
+find_package(CURL    REQUIRED)
+
+# ───────────────────────────────────────────
 # Include directories
 # ───────────────────────────────────────────
 include_directories(
@@ -18,6 +24,8 @@ include_directories(
     /opt/homebrew/include                    # nlohmann-json from Homebrew
     /Users/barfpani/documents/dev/paho.mqtt.cpp/src
     /Users/barfpani/documents/dev/paho.mqtt.c/src
+    ${OPENSSL_INCLUDE_DIR}
+    ${CURL_INCLUDE_DIRS}
 )
 
 # ───────────────────────────────────────────
@@ -47,6 +55,9 @@ target_link_libraries(edge_server
     paho-mqttpp3
     paho-mqtt3as
     sqlite3
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    ${CURL_LIBRARIES}
 )
 
 # ───────────────────────────────────────────

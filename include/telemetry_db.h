@@ -5,6 +5,7 @@
 #include <mutex>
 #include <sqlite3.h>
 #include <optional>
+#include <cstdint>
 
 struct ControllerRecord{
     std::string id;
@@ -54,6 +55,16 @@ struct SuspensionPlanRecord {
     std::string name;
     int start_hhmm = 0;
     int end_hhmm = 0;
+};
+
+// ── Auth / User record ──────────────────────────────────────────────────────
+struct UserRecord {
+    std::string google_subject;
+    std::string email;
+    std::string role;          // "viewer" | "operator" | "supervisor" | "admin"
+    bool        active = true;
+    uint64_t    created_ts_ms = 0;
+    uint64_t    updated_ts_ms = 0;
 };
 
 class TelemetryDB {
@@ -106,6 +117,35 @@ public:
     std::vector<OperationRecord> load_operations();
     std::vector<ProductOperationRecord> load_product_operations();
 
+    // ── User / Auth management ───────────────────────────────────────────────
+
+    // Look up user by Google subject ID or email.
+    std::optional<UserRecord> get_user(const std::string& google_subject);
+    std::optional<UserRecord> get_user_by_email(const std::string& email);
+
+    // Records an unknown user as pending/inactive without granting viewer access.
+    // If user already exists, updates email/updated_ts_ms only.
+    // Returns the current UserRecord for the subject.
+    UserRecord register_or_update_user(const std::string& google_subject,
+                                      const std::string& email);
+
+    // Bootstrap an admin user by email (e.g. from INITIAL_ADMIN_EMAIL env var).
+    // If user exists, promotes to admin; if not, pre-registers with role="admin", active=true.
+    bool bootstrap_admin(const std::string& email);
+
+    // Update a user's role. Returns false if user does not exist or DB error.
+    bool set_user_role(const std::string& google_subject,
+                       const std::string& role);
+
+    // Set a user's active status (activate or deactivate).
+    bool set_user_active(const std::string& google_subject, bool active);
+
+    // Soft-delete: sets active=0. Returns false if not found or DB error.
+    bool deactivate_user(const std::string& google_subject);
+
+    // Returns all users (for admin list endpoint).
+    std::vector<UserRecord> list_users();
+
     // Historical / Event Logging
 
     bool put_suspension(const std::string& machine_id, const std::string& reason);
@@ -147,4 +187,12 @@ private:
     sqlite3_stmt* stmt_pull_breakdown_ = nullptr;
     sqlite3_stmt* stmt_insert_command_ = nullptr;
     sqlite3_stmt* stmt_insert_rejection_ = nullptr;
+
+    // User/auth statements
+    sqlite3_stmt* stmt_upsert_user_          = nullptr;
+    sqlite3_stmt* stmt_get_user_             = nullptr;
+    sqlite3_stmt* stmt_get_user_by_email_    = nullptr;
+    sqlite3_stmt* stmt_set_user_role_        = nullptr;
+    sqlite3_stmt* stmt_set_user_active_      = nullptr;
+    sqlite3_stmt* stmt_deactivate_user_      = nullptr;
 };
