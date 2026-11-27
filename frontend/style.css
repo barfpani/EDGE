@@ -82,9 +82,56 @@ input {
   height: 48px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: 0 14px;
   font-size: 1.1rem;
   border-bottom: 1px solid var(--line);
+}
+
+#auth_header_zone {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#user_profile_pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.badge {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 0.8rem;
+  text-transform: uppercase;
+}
+
+.badge.admin {
+  background: #a00;
+  color: #fff;
+  border-color: #a00;
+}
+
+.badge.pending {
+  background: #888;
+  color: #fff;
+  border-color: #888;
+}
+
+.hidden {
+  display: none !important;
+}
+
+select {
+  font: inherit;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--fg);
+  padding: 4px 6px;
 }
 
 #section_table,

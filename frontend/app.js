@@ -1,6 +1,14 @@
 const API_BASE = "http://localhost:8080";
 
 let selectedMachine = null;
+let authToken = localStorage.getItem("edge_google_id_token") || null;
+let currentUser = null;
+
+// Read configured Client ID from localStorage, window global, or prompt/fallback
+const GOOGLE_CLIENT_ID =
+  localStorage.getItem("edge_google_client_id") ||
+  window.EDGE_GOOGLE_CLIENT_ID ||
+  "";
 
 function qs(selector) {
   return document.querySelector(selector);
@@ -36,9 +44,19 @@ function escapeHtml(value) {
 }
 
 async function api(path, options = {}) {
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {}),
+  };
+
+  // Automatically attach Google ID token if available
+  if (authToken) {
+    headers["Authorization"] = `Bearer ${authToken}`;
+  }
+
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json" },
     ...options,
+    headers,
   });
 
   let data = null;
@@ -47,6 +65,11 @@ async function api(path, options = {}) {
   } catch (_) {}
 
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      if (res.status === 401 && authToken) {
+        logTo("#updates_body", "Authentication session expired or invalid.");
+      }
+    }
     throw new Error(data?.error || `HTTP ${res.status}`);
   }
 
@@ -191,6 +214,7 @@ function wireTabs() {
     machines: qs("#view_machines"),
     mqtt: qs("#view_mqtt"),
     machine_detail: qs("#view_machine_detail"),
+    users: qs("#view_users"),
   };
 
   obsTabs.forEach((tab) => {
@@ -198,8 +222,13 @@ function wireTabs() {
       obsTabs.forEach((t) => t.classList.remove("selected"));
       tab.classList.add("selected");
 
-      Object.values(views).forEach((view) => view.classList.remove("active"));
-      views[tab.dataset.view].classList.add("active");
+      Object.values(views).forEach((view) => view && view.classList.remove("active"));
+      if (views[tab.dataset.view]) {
+        views[tab.dataset.view].classList.add("active");
+        if (tab.dataset.view === "users") {
+          loadUsersList();
+        }
+      }
     });
   });
 }
@@ -285,19 +314,233 @@ function wireForms() {
   });
 }
 
+// ─── Authentication & Profile Management ──────────────────────────────────
+
+function renderAuthState() {
+  const container = qs("#g_id_signin_container");
+  const profilePill = qs("#user_profile_pill");
+  const emailDisplay = qs("#user_email_display");
+  const roleBadge = qs("#user_role_badge");
+  const authStatus = qs("#status_auth");
+  const usersTab = qs("#tab_users");
+
+  if (currentUser) {
+    container.classList.add("hidden");
+    profilePill.classList.remove("hidden");
+    emailDisplay.textContent = currentUser.email;
+    roleBadge.textContent = currentUser.role || "unknown";
+    roleBadge.className = `badge ${currentUser.role}`;
+
+    authStatus.textContent = `AUTH - ${currentUser.email.toUpperCase()} (${(currentUser.role || "").toUpperCase()})`;
+
+    // Show Users admin tab if user has role "admin"
+    if (currentUser.role === "admin") {
+      usersTab.classList.remove("hidden");
+    } else {
+      usersTab.classList.add("hidden");
+    }
+  } else {
+    container.classList.remove("hidden");
+    profilePill.classList.add("hidden");
+    authStatus.textContent = "AUTH - NOT SIGNED IN";
+    usersTab.classList.add("hidden");
+  }
+}
+
+async function handleCredentialResponse(response) {
+  if (!response || !response.credential) {
+    logTo("#updates_body", "Google Sign-In response missing credential token");
+    return;
+  }
+
+  authToken = response.credential;
+  localStorage.setItem("edge_google_id_token", authToken);
+  logTo("#updates_body", "Google ID token received. Verifying with server...");
+
+  try {
+    await fetchUserProfile();
+    await pingServer();
+    await loadMachines();
+    await loadMqttFeed();
+  } catch (err) {
+    logTo("#updates_body", `Auth check failed: ${err.message}`);
+  }
+}
+
+async function fetchUserProfile() {
+  if (!authToken) {
+    currentUser = null;
+    renderAuthState();
+    return;
+  }
+
+  try {
+    const me = await api("/me");
+    currentUser = me;
+    renderAuthState();
+    logTo("#updates_body", `Authenticated as ${me.email} [Role: ${me.role}]`);
+  } catch (err) {
+    currentUser = null;
+    renderAuthState();
+    if (err.message.includes("403") || err.message.toLowerCase().includes("pending")) {
+      logTo("#updates_body", `Access Denied: ${err.message}`);
+    } else {
+      logTo("#updates_body", `Session validation error: ${err.message}`);
+    }
+    throw err;
+  }
+}
+
+function signOut() {
+  authToken = null;
+  currentUser = null;
+  localStorage.removeItem("edge_google_id_token");
+  renderAuthState();
+  logTo("#updates_body", "Signed out successfully.");
+
+  // Clear data views
+  qs("#machines_table tbody").innerHTML = "";
+  qs("#mqtt_feed").innerHTML = "";
+  qs("#machine_detail_box").innerHTML = "Select a machine to see details.";
+}
+
+function initGoogleSignIn() {
+  let clientId = GOOGLE_CLIENT_ID;
+  if (!clientId) {
+    clientId = prompt(
+      "Enter your Google OAuth Client ID (or set edge_google_client_id in localStorage):"
+    );
+    if (clientId) {
+      localStorage.setItem("edge_google_client_id", clientId.trim());
+    }
+  }
+
+  if (!clientId) {
+    logTo("#updates_body", "Warning: Google Client ID is not configured. Set edge_google_client_id in localStorage to enable Google Sign-In.");
+    return;
+  }
+
+  if (typeof google === "undefined" || !google.accounts || !google.accounts.id) {
+    setTimeout(initGoogleSignIn, 300);
+    return;
+  }
+
+  google.accounts.id.initialize({
+    client_id: clientId,
+    callback: handleCredentialResponse,
+  });
+
+  google.accounts.id.renderButton(qs("#g_id_signin_container"), {
+    theme: "outline",
+    size: "medium",
+  });
+}
+
+// ─── User Management (Admin Only) ──────────────────────────────────────────
+
+async function loadUsersList() {
+  try {
+    const users = await api("/users");
+    const tbody = qs("#users_table tbody");
+    tbody.innerHTML = "";
+
+    users.forEach((u) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${escapeHtml(u.email)}</td>
+        <td><code>${escapeHtml(u.google_subject)}</code></td>
+        <td>
+          <select class="user-role-select" data-subject="${escapeHtml(u.google_subject)}">
+            <option value="pending" ${u.role === "pending" ? "selected" : ""}>pending</option>
+            <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>viewer</option>
+            <option value="operator" ${u.role === "operator" ? "selected" : ""}>operator</option>
+            <option value="supervisor" ${u.role === "supervisor" ? "selected" : ""}>supervisor</option>
+            <option value="admin" ${u.role === "admin" ? "selected" : ""}>admin</option>
+          </select>
+        </td>
+        <td>${u.active ? '<span style="color: green;">ACTIVE</span>' : '<span style="color: red;">INACTIVE</span>'}</td>
+        <td>
+          <button class="btn-toggle-active" data-subject="${escapeHtml(u.google_subject)}" data-active="${u.active}">
+            ${u.active ? "Deactivate" : "Activate"}
+          </button>
+        </td>
+      `;
+
+      // Role change dropdown event
+      const roleSelect = tr.querySelector(".user-role-select");
+      roleSelect.addEventListener("change", async (e) => {
+        const newRole = e.target.value;
+        try {
+          await api(`/users/${u.google_subject}/role`, {
+            method: "PUT",
+            body: JSON.stringify({ role: newRole }),
+          });
+          logTo("#response_body", `Updated ${u.email} role to ${newRole}`);
+          await loadUsersList();
+        } catch (err) {
+          logTo("#response_body", `Failed to update role: ${err.message}`);
+          await loadUsersList();
+        }
+      });
+
+      // Activate / Deactivate button event
+      const toggleBtn = tr.querySelector(".btn-toggle-active");
+      toggleBtn.addEventListener("click", async () => {
+        const targetActive = !u.active;
+        try {
+          await api(`/users/${u.google_subject}/status`, {
+            method: "PUT",
+            body: JSON.stringify({ active: targetActive }),
+          });
+          logTo("#response_body", `${targetActive ? "Activated" : "Deactivated"} user ${u.email}`);
+          await loadUsersList();
+        } catch (err) {
+          logTo("#response_body", `Failed to toggle active status: ${err.message}`);
+        }
+      });
+
+      tbody.appendChild(tr);
+    });
+  } catch (err) {
+    logTo("#updates_body", `Failed to load users: ${err.message}`);
+  }
+}
+
 async function init() {
   wireTabs();
   wireAccordions();
   wireForms();
-  await pingServer();
-  await loadMachines();
-  await loadMqttFeed();
+
+  qs("#btn_signout").addEventListener("click", signOut);
+  const refreshUsersBtn = qs("#btn_refresh_users");
+  if (refreshUsersBtn) {
+    refreshUsersBtn.addEventListener("click", loadUsersList);
+  }
+
+  initGoogleSignIn();
+
+  // If a saved token is present, attempt to fetch user info and reload
+  if (authToken) {
+    try {
+      await fetchUserProfile();
+      await pingServer();
+      await loadMachines();
+      await loadMqttFeed();
+    } catch (_) {
+      // Handled in fetchUserProfile
+    }
+  } else {
+    renderAuthState();
+    await pingServer();
+  }
 
   setInterval(async () => {
-    await loadMachines();
-    await loadMqttFeed();
-    if (selectedMachine) {
-      await loadMachineDetails(selectedMachine);
+    if (authToken && currentUser) {
+      await loadMachines();
+      await loadMqttFeed();
+      if (selectedMachine) {
+        await loadMachineDetails(selectedMachine);
+      }
     }
   }, 3000);
 }

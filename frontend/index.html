@@ -5,17 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EDGE Console</title>
   <link rel="stylesheet" href="./style.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <div class="app-shell">
     <section id="panel_observation">
-      <div class="bar_title">Observation Panel</div>
+      <div class="bar_title">
+        <span>Observation Panel</span>
+        <div id="auth_header_zone">
+          <div id="g_id_signin_container"></div>
+          <div id="user_profile_pill" class="hidden">
+            <span id="user_email_display"></span>
+            <span id="user_role_badge" class="badge"></span>
+            <button id="btn_signout">Sign Out</button>
+          </div>
+        </div>
+      </div>
 
       <div id="section_table">
         <div id="tabs_observation" class="tabs">
           <button class="tab selected" data-view="machines">Machines</button>
           <button class="tab" data-view="mqtt">MQTT Feed</button>
           <button class="tab" data-view="machine_detail">Selected Machine</button>
+          <button class="tab hidden" id="tab_users" data-view="users">Users (Admin)</button>
         </div>
 
         <div id="views">
@@ -39,6 +51,25 @@
             <div id="machine_detail_box" class="detail-box">
               Select a machine to see details.
             </div>
+          </div>
+
+          <div id="view_users" class="view">
+            <div style="padding: 12px; display: flex; justify-content: space-between; align-items: center;">
+              <strong>User Access Management</strong>
+              <button id="btn_refresh_users">Refresh Users</button>
+            </div>
+            <table id="users_table">
+              <thead>
+                <tr>
+                  <th>Email</th>
+                  <th>Google Subject</th>
+                  <th>Role</th>
+                  <th>Active</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -153,6 +184,7 @@
     <footer id="bar_status">
       <div id="app_title">EDGE Console</div>
       <div id="app_metadata">
+        <div class="element" id="status_auth">AUTH - NOT SIGNED IN</div>
         <div class="element" id="status_server">SERVER - UNKNOWN</div>
         <div class="element" id="status_selected">SELECTED - NONE</div>
       </div>
