@@ -15,6 +15,7 @@
 class MQTTManager;
 class TelemetryDB;
 class HTTPServer;
+class AuthManager;
 
 // State Enum
 enum class Sim_state : uint8_t {
@@ -188,7 +189,8 @@ private:
     // Owned modules
     std::unique_ptr<MQTTManager> mqtt_;
     std::unique_ptr<TelemetryDB> db_;
-    std::unique_ptr<HTTPServer> http_;
+    std::unique_ptr<HTTPServer>  http_;
+    std::unique_ptr<AuthManager> auth_;
 
     //Domain memory
     mutable std::mutex machine_mtx_;

@@ -394,6 +394,76 @@ On startup, `TelemetryDB` seeds:
 
 This means the server can boot into a usable state without requiring an external import step.
 
+## Authentication & RBAC
+
+The server uses Google Sign-In ID tokens (OpenID Connect) to authenticate users and a local SQLite `users_st` table to manage roles.
+
+### How it works
+
+1. **Frontend** signs in with Google Identity Services and gets a Google ID token.
+2. Frontend sends `Authorization: Bearer <Google ID token>` with every request.
+3. **HTTPServer** (`require_role`) extracts the token, calls `AuthManager::verify_id_token`:
+   - fetches / caches Google JWKS from `https://www.googleapis.com/oauth2/v3/certs`
+   - verifies RS256 signature using OpenSSL
+   - validates `iss`, `aud` (must match `GOOGLE_CLIENT_ID`), `exp`
+4. **Strict Provisioning**: On first login, unknown users are registered with `role='pending'` and `active=0`. They **do not** receive viewer or machine access until an admin approves them and assigns a role.
+5. **Initial Admin Bootstrap**: Set `INITIAL_ADMIN_EMAIL="admin@yourdomain.com"` when launching the server. The server pre-provisions this email as `admin` (`active=1`), linking seamlessly when that person signs in via Google.
+
+### Environment variables
+
+| Variable | Required | Description |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` | **Yes** | Your OAuth 2.0 client ID from Google Cloud Console |
+| `INITIAL_ADMIN_EMAIL` | Optional | Email of the initial administrator to bootstrap with `admin` permissions |
+
+```bash
+export GOOGLE_CLIENT_ID="YOUR_CLIENT_ID.apps.googleusercontent.com"
+export INITIAL_ADMIN_EMAIL="admin@example.com"
+./build/edge_server
+```
+
+### Role hierarchy
+
+```
+viewer ⊂ operator ⊂ supervisor ⊂ admin
+```
+
+| Role | Allowed routes |
+|---|---|
+| **viewer** | GET /ping, GET /machines, GET /machines/:id, GET /mqtt/messages, GET /me |
+| **operator** | viewer + PUT product/operation/operator, POST suspend, POST pull_suspension |
+| **supervisor** | operator + POST pull_breakdown |
+| **admin** | supervisor + GET /users, PUT /users/:subject/role, DELETE /users/:subject |
+
+### User management API (admin only)
+
+```bash
+# List all users
+curl -H "Authorization: Bearer <token>" http://localhost:8080/users | jq
+
+# Promote user to supervisor
+curl -X PUT -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"role":"supervisor"}' \
+  http://localhost:8080/users/<google_subject>/role | jq
+
+# Deactivate a user
+curl -X DELETE -H "Authorization: Bearer <token>" \
+  http://localhost:8080/users/<google_subject> | jq
+
+# See your own profile
+curl -H "Authorization: Bearer <token>" http://localhost:8080/me | jq
+```
+
+### Build requirements (additions)
+
+The auth layer adds two dependencies that are typically already present on macOS:
+
+- **OpenSSL** (`brew install openssl`)
+- **libcurl** (`brew install curl`)
+
+CMakeLists.txt uses `find_package(OpenSSL REQUIRED)` and `find_package(CURL REQUIRED)` — no manual path changes needed.
+
 ## Build Requirements
 
 Current build expects:
@@ -411,6 +481,76 @@ The current `CMakeLists.txt` uses local include and library paths for Paho:
 - `/Users/barfpani/documents/dev/paho.mqtt.c/...`
 
 You will likely need to adjust those paths for another machine.
+
+## Authentication & RBAC
+
+The server uses Google Sign-In ID tokens (OpenID Connect) to authenticate users and a local SQLite `users_st` table to manage roles.
+
+### How it works
+
+1. **Frontend** signs in with Google Identity Services and gets a Google ID token.
+2. Frontend sends `Authorization: Bearer <Google ID token>` with every request.
+3. **HTTPServer** (`require_role`) extracts the token, calls `AuthManager::verify_id_token`:
+   - fetches / caches Google JWKS from `https://www.googleapis.com/oauth2/v3/certs`
+   - verifies RS256 signature using OpenSSL
+   - validates `iss`, `aud` (must match `GOOGLE_CLIENT_ID`), `exp`
+4. **Strict Provisioning**: On first login, unknown users are registered with `role='pending'` and `active=0`. They **do not** receive viewer or machine access until an admin approves them and assigns a role.
+5. **Initial Admin Bootstrap**: Set `INITIAL_ADMIN_EMAIL="admin@yourdomain.com"` when launching the server. The server pre-provisions this email as `admin` (`active=1`), linking seamlessly when that person signs in via Google.
+
+### Environment variables
+
+| Variable | Required | Description |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` | **Yes** | Your OAuth 2.0 client ID from Google Cloud Console |
+| `INITIAL_ADMIN_EMAIL` | Optional | Email of the initial administrator to bootstrap with `admin` permissions |
+
+```bash
+export GOOGLE_CLIENT_ID="YOUR_CLIENT_ID.apps.googleusercontent.com"
+export INITIAL_ADMIN_EMAIL="admin@example.com"
+./build/edge_server
+```
+
+### Role hierarchy
+
+```
+viewer ⊂ operator ⊂ supervisor ⊂ admin
+```
+
+| Role | Allowed routes |
+|---|---|
+| **viewer** | GET /ping, GET /machines, GET /machines/:id, GET /mqtt/messages, GET /me |
+| **operator** | viewer + PUT product/operation/operator, POST suspend, POST pull_suspension |
+| **supervisor** | operator + POST pull_breakdown |
+| **admin** | supervisor + GET /users, PUT /users/:subject/role, DELETE /users/:subject |
+
+### User management API (admin only)
+
+```bash
+# List all users
+curl -H "Authorization: Bearer <token>" http://localhost:8080/users | jq
+
+# Promote user to supervisor
+curl -X PUT -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"role":"supervisor"}' \
+  http://localhost:8080/users/<google_subject>/role | jq
+
+# Deactivate a user
+curl -X DELETE -H "Authorization: Bearer <token>" \
+  http://localhost:8080/users/<google_subject> | jq
+
+# See your own profile
+curl -H "Authorization: Bearer <token>" http://localhost:8080/me | jq
+```
+
+### Build requirements (additions)
+
+The auth layer adds two dependencies that are typically already present on macOS:
+
+- **OpenSSL** (`brew install openssl`)
+- **libcurl** (`brew install curl`)
+
+CMakeLists.txt uses `find_package(OpenSSL REQUIRED)` and `find_package(CURL REQUIRED)` — no manual path changes needed.
 
 ## Build
 

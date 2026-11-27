@@ -3,7 +3,9 @@
 #include "http_server.h"
 #include "mqtt_manager.h"
 #include "telemetry_db.h"
+#include "auth_manager.h"
 
+#include <cstdlib>
 #include <chrono>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -40,7 +42,22 @@ bool Core::init() {
         return false;
     }
 
-    http_ = std::make_unique<HTTPServer>(this);
+    // Read Google Client ID from environment variable
+    const char* client_id_env = std::getenv("GOOGLE_CLIENT_ID");
+    std::string google_client_id = client_id_env ? client_id_env : "";
+    if (google_client_id.empty()) {
+        std::cerr << "[Core] WARNING: GOOGLE_CLIENT_ID env var not set. "
+                     "All auth token audience checks will fail.\n";
+    }
+    auth_ = std::make_unique<AuthManager>(google_client_id);
+
+    // Bootstrap initial admin if INITIAL_ADMIN_EMAIL is set
+    const char* admin_email_env = std::getenv("INITIAL_ADMIN_EMAIL");
+    if (admin_email_env && std::strlen(admin_email_env) > 0) {
+        db_->bootstrap_admin(admin_email_env);
+    }
+
+    http_ = std::make_unique<HTTPServer>(this, db_.get(), auth_.get());
     http_->start(8080);
 
     mqtt_ = std::make_unique<MQTTManager>(this, db_.get());
