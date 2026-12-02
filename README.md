@@ -447,7 +447,7 @@ curl -X PUT -H "Authorization: Bearer <token>" \
   -d '{"role":"supervisor"}' \
   http://localhost:8080/users/<google_subject>/role | jq
 
-# Deactivate a user
+# Delete a user from the database
 curl -X DELETE -H "Authorization: Bearer <token>" \
   http://localhost:8080/users/<google_subject> | jq
 
@@ -535,7 +535,7 @@ curl -X PUT -H "Authorization: Bearer <token>" \
   -d '{"role":"supervisor"}' \
   http://localhost:8080/users/<google_subject>/role | jq
 
-# Deactivate a user
+# Delete a user from the database
 curl -X DELETE -H "Authorization: Bearer <token>" \
   http://localhost:8080/users/<google_subject> | jq
 

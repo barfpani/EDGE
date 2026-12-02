@@ -463,6 +463,9 @@ async function loadUsersList() {
           <button class="btn-toggle-active" data-subject="${escapeHtml(u.google_subject)}" data-active="${u.active}">
             ${u.active ? "Deactivate" : "Activate"}
           </button>
+          <button class="btn-delete-user" data-subject="${escapeHtml(u.google_subject)}">
+            Delete
+          </button>
         </td>
       `;
 
@@ -488,7 +491,7 @@ async function loadUsersList() {
       toggleBtn.addEventListener("click", async () => {
         const targetActive = !u.active;
         try {
-          await api(`/users/${u.google_subject}/status`, {
+          await api(`/users/${encodeURIComponent(u.google_subject)}/status`, {
             method: "PUT",
             body: JSON.stringify({ active: targetActive }),
           });
@@ -496,6 +499,23 @@ async function loadUsersList() {
           await loadUsersList();
         } catch (err) {
           logTo("#response_body", `Failed to toggle active status: ${err.message}`);
+        }
+      });
+
+      // Delete user button event
+      const deleteBtn = tr.querySelector(".btn-delete-user");
+      deleteBtn.addEventListener("click", async () => {
+        if (!confirm(`Delete user ${u.email} (${u.google_subject}) from the database?`)) {
+          return;
+        }
+        try {
+          await api(`/users/${encodeURIComponent(u.google_subject)}`, {
+            method: "DELETE",
+          });
+          logTo("#response_body", `Deleted user ${u.email}`);
+          await loadUsersList();
+        } catch (err) {
+          logTo("#response_body", `Failed to delete user: ${err.message}`);
         }
       });
 

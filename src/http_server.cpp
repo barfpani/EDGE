@@ -358,7 +358,7 @@ void HTTPServer::register_routes() {
         set_json(res, out);
     });
 
-    svr.Put(R"(/users/([\w\-\.@]+)/role)", [this](const httplib::Request& req, httplib::Response& res) {
+    svr.Put(R"(/users/([\w\-\.@:]+)/role)", [this](const httplib::Request& req, httplib::Response& res) {
         if (!require_role(req, res, Role::admin)) return;
         try {
             const std::string subject = req.matches[1];
@@ -391,7 +391,7 @@ void HTTPServer::register_routes() {
         }
     });
 
-    svr.Put(R"(/users/([\w\-\.@]+)/status)", [this](const httplib::Request& req, httplib::Response& res) {
+    svr.Put(R"(/users/([\w\-\.@:]+)/status)", [this](const httplib::Request& req, httplib::Response& res) {
         if (!require_role(req, res, Role::admin)) return;
         try {
             const std::string subject = req.matches[1];
@@ -415,15 +415,15 @@ void HTTPServer::register_routes() {
         }
     });
 
-    svr.Delete(R"(/users/([\w\-\.@]+))", [this](const httplib::Request& req, httplib::Response& res) {
+    svr.Delete(R"(/users/([\w\-\.@:]+))", [this](const httplib::Request& req, httplib::Response& res) {
         if (!require_role(req, res, Role::admin)) return;
         const std::string subject = req.matches[1];
-        if (!db_->deactivate_user(subject)) {
+        if (!db_->delete_user(subject)) {
             set_json_error(res, 404, "User not found: " + subject);
             return;
         }
         set_json(res, json{
-            {"message",        "User deactivated"},
+            {"message",        "User deleted"},
             {"google_subject", subject}
         });
     });

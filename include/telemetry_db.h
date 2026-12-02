@@ -143,6 +143,9 @@ public:
     // Soft-delete: sets active=0. Returns false if not found or DB error.
     bool deactivate_user(const std::string& google_subject);
 
+    // Hard-delete: removes user row from users_st. Returns false if not found or DB error.
+    bool delete_user(const std::string& google_subject);
+
     // Returns all users (for admin list endpoint).
     std::vector<UserRecord> list_users();
 
@@ -195,4 +198,5 @@ private:
     sqlite3_stmt* stmt_set_user_role_        = nullptr;
     sqlite3_stmt* stmt_set_user_active_      = nullptr;
     sqlite3_stmt* stmt_deactivate_user_      = nullptr;
+    sqlite3_stmt* stmt_delete_user_          = nullptr;
 };

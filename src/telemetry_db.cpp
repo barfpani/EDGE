@@ -438,6 +438,13 @@ bool TelemetryDB::prepare_statements() {
         return false;
     }
 
+    const char* delete_user_sql =
+        "DELETE FROM users_st WHERE google_subject = ?;";
+    if (sqlite3_prepare_v2(db_, delete_user_sql, -1, &stmt_delete_user_, nullptr) != SQLITE_OK) {
+        std::cerr << "[TelemetryDB] prepare delete_user failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+
     return true;
 }
 
@@ -463,6 +470,7 @@ void TelemetryDB::finalize_statements() {
     if (stmt_set_user_role_)        { sqlite3_finalize(stmt_set_user_role_);        stmt_set_user_role_        = nullptr; }
     if (stmt_set_user_active_)      { sqlite3_finalize(stmt_set_user_active_);      stmt_set_user_active_      = nullptr; }
     if (stmt_deactivate_user_)      { sqlite3_finalize(stmt_deactivate_user_);      stmt_deactivate_user_      = nullptr; }
+    if (stmt_delete_user_)          { sqlite3_finalize(stmt_delete_user_);          stmt_delete_user_          = nullptr; }
 }
 
 // Static data operations (Controllers, Machines, Operators, Products, Operations, Product-Operation mapping)
@@ -1377,6 +1385,21 @@ bool TelemetryDB::deactivate_user(const std::string& google_subject) {
     int rc = sqlite3_step(stmt_deactivate_user_);
     if (rc != SQLITE_DONE) {
         std::cerr << "[TelemetryDB] deactivate_user failed: " << sqlite3_errmsg(db_) << "\n";
+        return false;
+    }
+    return sqlite3_changes(db_) > 0;
+}
+
+bool TelemetryDB::delete_user(const std::string& google_subject) {
+    if (!db_ || !stmt_delete_user_) return false;
+    std::lock_guard<std::mutex> lk(db_mtx_);
+
+    sqlite3_reset(stmt_delete_user_);
+    sqlite3_bind_text(stmt_delete_user_, 1, google_subject.c_str(), -1, SQLITE_TRANSIENT);
+
+    int rc = sqlite3_step(stmt_delete_user_);
+    if (rc != SQLITE_DONE) {
+        std::cerr << "[TelemetryDB] delete_user failed: " << sqlite3_errmsg(db_) << "\n";
         return false;
     }
     return sqlite3_changes(db_) > 0;
